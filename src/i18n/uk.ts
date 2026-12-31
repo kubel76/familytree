@@ -17,6 +17,4 @@ export const uk = {
   zoomOut: 'Зменшити масштаб',
   recenter: 'До фокуса',
   notShownByLibrary: 'Бібліотека не показала осіб:',
-  familyChartPlaceholderTitle: 'Прототип на family-chart',
-  familyChartPlaceholderText: 'Буде додано на наступному кроці.',
 } as const

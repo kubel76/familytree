@@ -3,6 +3,7 @@ import type { Event, Id } from './core/types.ts'
 import { uk } from './i18n/uk.ts'
 import { MemoryRepository } from './storage/memory-repository.ts'
 import { summarizePersons, type PersonSummary } from './tree/card-summary.ts'
+import { FamilyChartView } from './tree/family-chart-view.tsx'
 import { RelativesTreeView } from './tree/relatives-tree-view.tsx'
 import { FOCUS_PERSON_ID, seedSampleFamily } from './tree/sample-family.ts'
 import { selectVisibleFamily, type FamilySnapshot } from './tree/select-visible.ts'
@@ -195,10 +196,13 @@ function App() {
             onFocusChange={setFocusId}
           />
         ) : (
-          <div className="placeholder">
-            <h2 className="placeholder__title">{uk.familyChartPlaceholderTitle}</h2>
-            <p className="placeholder__text">{uk.familyChartPlaceholderText}</p>
-          </div>
+          <FamilyChartView
+            visible={visible}
+            events={loaded.events}
+            focusId={focusId}
+            summaries={summaries}
+            onFocusChange={setFocusId}
+          />
         )}
       </section>
     </main>
