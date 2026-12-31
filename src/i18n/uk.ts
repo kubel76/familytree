@@ -9,4 +9,5 @@ export const uk = {
   increase: 'Збільшити',
   treeRegion: 'Дерево родини',
   notShownByLibrary: 'Бібліотека не показала осіб:',
+  makeFocus: 'зробити фокусною особою',
 } as const

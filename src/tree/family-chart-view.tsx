@@ -6,6 +6,7 @@ import type { Event, Id } from '../core/types.ts'
 import { uk } from '../i18n/uk.ts'
 import type { PersonSummary } from './card-summary.ts'
 import { toFamilyChartData } from './family-chart-adapter.ts'
+import { listMissingPeople } from './missing-people.ts'
 import type { VisibleFamily } from './select-visible.ts'
 
 interface FamilyChartViewProps {
@@ -27,18 +28,15 @@ export function FamilyChartView({
   const [renderedIds, setRenderedIds] = useState<ReadonlySet<Id>>(new Set())
   const data = useMemo(() => toFamilyChartData(visible, events), [visible, events])
 
-  const missingNames = useMemo(
-    () =>
-      visible.persons
-        .filter((person) => !renderedIds.has(person.id))
-        .map((person) => summaries.get(person.id)?.name ?? person.id)
-        .sort((a, b) => a.localeCompare(b, 'uk')),
-    [visible.persons, renderedIds, summaries],
+  const missingPeople = useMemo(
+    () => listMissingPeople(visible, renderedIds, focusId, summaries),
+    [visible, renderedIds, focusId, summaries],
   )
 
   useEffect(() => {
     const container = containerRef.current
     if (container === null) return
+    setRenderedIds(new Set())
     const chart = createChart(container, structuredClone(data))
     chart
       .setTransitionTime(0)
@@ -68,9 +66,26 @@ export function FamilyChartView({
         role="region"
         aria-label={uk.treeRegion}
       />
-      {missingNames.length > 0 && (
+      {missingPeople.length > 0 && (
         <div className="tree-missing" role="status">
-          {uk.notShownByLibrary} {missingNames.join(', ')}
+          <span className="tree-missing__title">{uk.notShownByLibrary}</span>
+          <ul className="tree-missing__list">
+            {missingPeople.map((person) => (
+              <li key={person.id} className="tree-missing__item">
+                <button
+                  type="button"
+                  className="tree-missing__button"
+                  aria-label={`${person.name}: ${uk.makeFocus}`}
+                  onClick={() => onFocusChange(person.id)}
+                >
+                  {person.name}
+                </button>
+                {person.relationship !== undefined && (
+                  <span className="tree-missing__relation"> — {person.relationship}</span>
+                )}
+              </li>
+            ))}
+          </ul>
         </div>
       )}
     </div>
