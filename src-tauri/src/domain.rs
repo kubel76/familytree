@@ -1,9 +1,12 @@
 use std::collections::HashSet;
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
+
 pub type Id = String;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Sex {
     Male,
     Female,
@@ -29,7 +32,8 @@ impl Sex {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum UnionType {
     Marriage,
     Partnership,
@@ -55,7 +59,8 @@ impl UnionType {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum ParentLinkType {
     Biological,
     Adoption,
@@ -81,7 +86,8 @@ impl ParentLinkType {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum EventType {
     Birth,
     Death,
@@ -119,7 +125,8 @@ impl EventType {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum DateQualifier {
     Exact,
     About,
@@ -151,93 +158,131 @@ impl DateQualifier {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct GenealogyDate {
     pub qualifier: DateQualifier,
     pub value: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub date_to: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Person {
     pub id: Id,
     pub first_name: String,
     pub last_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub middle_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub birth_last_name: Option<String>,
     pub sex: Sex,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub biography: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct NewPerson {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<Id>,
     pub first_name: String,
     pub last_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub middle_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub birth_last_name: Option<String>,
     pub sex: Sex,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub biography: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Place {
     pub id: Id,
     pub name: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct NewPlace {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<Id>,
     pub name: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Union {
     pub id: Id,
+    #[serde(rename = "type")]
     pub union_type: UnionType,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct NewUnion {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<Id>,
+    #[serde(rename = "type")]
     pub union_type: UnionType,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct UnionMember {
     pub union_id: Id,
     pub person_id: Id,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ParentLink {
     pub parent_id: Id,
     pub child_id: Id,
+    #[serde(rename = "type")]
     pub link_type: ParentLinkType,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub union_id: Option<Id>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Event {
     pub id: Id,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub person_id: Option<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub union_id: Option<Id>,
+    #[serde(rename = "type")]
     pub event_type: EventType,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub date: Option<GenealogyDate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place_id: Option<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     pub is_primary: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct NewEvent {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub person_id: Option<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub union_id: Option<Id>,
+    #[serde(rename = "type")]
     pub event_type: EventType,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub date: Option<GenealogyDate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place_id: Option<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     pub is_primary: bool,
 }
@@ -625,5 +670,54 @@ mod tests {
         assert!(is_blank("\u{00A0}"));
         assert!(!is_blank(" a "));
         assert!(!is_blank("\u{FEFF}a"));
+    }
+
+    #[test]
+    fn serde_uses_camel_case_and_omits_missing_optionals() {
+        let person = Person {
+            id: "p1".to_string(),
+            first_name: "Іван".to_string(),
+            last_name: String::new(),
+            middle_name: None,
+            birth_last_name: None,
+            sex: Sex::Male,
+            biography: None,
+        };
+        let json = serde_json::to_value(&person).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "id": "p1",
+                "firstName": "Іван",
+                "lastName": "",
+                "sex": "male"
+            })
+        );
+
+        let input: NewEvent = serde_json::from_value(serde_json::json!({
+            "personId": "p1",
+            "type": "birth",
+            "date": { "qualifier": "between", "value": "1850", "dateTo": "1852" },
+            "isPrimary": true
+        }))
+        .unwrap();
+        assert_eq!(input.person_id.as_deref(), Some("p1"));
+        assert_eq!(input.event_type, EventType::Birth);
+        assert_eq!(input.union_id, None);
+        assert_eq!(
+            input.date,
+            Some(GenealogyDate {
+                qualifier: DateQualifier::Between,
+                value: "1850".to_string(),
+                date_to: Some("1852".to_string()),
+            })
+        );
+
+        let date_without_range = serde_json::from_value::<GenealogyDate>(serde_json::json!({
+            "qualifier": "exact",
+            "value": "1850"
+        }))
+        .unwrap();
+        assert_eq!(date_without_range.date_to, None);
     }
 }
