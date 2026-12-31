@@ -10,7 +10,8 @@ import { selectVisibleFamily, type FamilySnapshot } from './tree/select-visible.
 import { PersonCard } from './features/person-card.tsx'
 import { PersonForm } from './features/person-form.tsx'
 import { AddRelationModal } from './features/add-relation-modal.tsx'
-import type { NewPerson, ParentLinkType } from './core/types.ts'
+import { AddUnionModal } from './features/add-union-modal.tsx'
+import type { NewPerson, ParentLinkType, UnionType } from './core/types.ts'
 import type { GenealogyDate } from './core/dates.ts'
 
 const MAX_DEPTH = 4
@@ -102,6 +103,7 @@ function App() {
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false)
   const [isEditModalOpen, setIsEditModalOpen] = useState(false)
   const [relationModalType, setRelationModalType] = useState<'parent' | 'child' | null>(null)
+  const [isAddUnionModalOpen, setIsAddUnionModalOpen] = useState(false)
   const repositoryRef = useRef<Repository | null>(null)
 
   useEffect(() => {
@@ -312,6 +314,83 @@ function App() {
     setLoaded(next)
   }
 
+  const handleAddUnion = async (
+    unionType: UnionType,
+    partnerTarget: { type: 'new'; person: { firstName: string; lastName: string; sex: Person['sex'] } } | { type: 'existing'; personId: string },
+  ) => {
+    const repository = repositoryRef.current
+    if (repository === null) return
+
+    let partnerId: string
+    if (partnerTarget.type === 'existing') {
+      partnerId = partnerTarget.personId
+    } else {
+      const created = await repository.createPerson({
+        firstName: partnerTarget.person.firstName,
+        lastName: partnerTarget.person.lastName,
+        sex: partnerTarget.person.sex,
+      })
+      partnerId = created.id
+    }
+
+    const union = await repository.createUnion({ type: unionType })
+    await repository.addUnionMember(union.id, focusId)
+    await repository.addUnionMember(union.id, partnerId)
+
+    const next = await loadFamily(repository)
+    setLoaded(next)
+    setIsAddUnionModalOpen(false)
+  }
+
+  const handleRemoveUnionMember = async (unionId: Id, personId: Id) => {
+    const repository = repositoryRef.current
+    if (repository === null) return
+    await repository.removeUnionMember(unionId, personId)
+    const next = await loadFamily(repository)
+    setLoaded(next)
+  }
+
+  const handleDeleteUnion = async (unionId: Id) => {
+    const repository = repositoryRef.current
+    if (repository === null) return
+    await repository.deleteUnion(unionId)
+    const next = await loadFamily(repository)
+    setLoaded(next)
+  }
+
+  const handleUpdateUnionDate = async (unionId: Id, date?: GenealogyDate) => {
+    const repository = repositoryRef.current
+    if (repository === null || loaded === null) return
+
+    const existingEvents = loaded.events.filter((e) => e.unionId === unionId && e.isPrimary)
+    const unionTypeEventMap: Record<string, 'marriage' | 'divorce' | 'other'> = {
+      marriage: 'marriage',
+      partnership: 'marriage',
+      unknown: 'other',
+    }
+    const unionObj = loaded.family.unions.find((u) => u.id === unionId)
+    const eventType = unionObj !== undefined ? unionTypeEventMap[unionObj.type] ?? 'marriage' : 'marriage'
+    const existingEvent = existingEvents.find((e) => e.type === eventType)
+
+    if (date !== undefined) {
+      if (existingEvent !== undefined) {
+        await repository.updateEvent({ ...existingEvent, date })
+      } else {
+        await repository.createEvent({
+          unionId,
+          type: eventType,
+          date,
+          isPrimary: true,
+        })
+      }
+    } else if (existingEvent !== undefined) {
+      await repository.deleteEvent(existingEvent.id)
+    }
+
+    const next = await loadFamily(repository)
+    setLoaded(next)
+  }
+
   const currentFocusPerson = loaded?.family.persons.find((p) => p.id === focusId)
   const currentFocusEvents = loaded?.events.filter((e) => e.personId === focusId && e.isPrimary) ?? []
   const currentFocusBirth = currentFocusEvents.find((e) => e.type === 'birth')?.date
@@ -436,6 +515,10 @@ function App() {
           onAddParent={() => setRelationModalType('parent')}
           onAddChild={() => setRelationModalType('child')}
           onRemoveParentLink={(pId, cId) => void handleRemoveParentLink(pId, cId)}
+          onAddUnion={() => setIsAddUnionModalOpen(true)}
+          onRemoveUnionMember={(uId, pId) => void handleRemoveUnionMember(uId, pId)}
+          onDeleteUnion={(uId) => void handleDeleteUnion(uId)}
+          onUpdateUnionDate={(uId, date) => void handleUpdateUnionDate(uId, date)}
         />
       </section>
       {isCreateModalOpen && (
@@ -482,6 +565,13 @@ function App() {
           allowUnionSelect={relationModalType === 'parent'}
           onSave={handleAddRelation}
           onCancel={() => setRelationModalType(null)}
+        />
+      )}
+      {isAddUnionModalOpen && (
+        <AddUnionModal
+          persons={loaded.family.persons.filter((p) => p.id !== focusId)}
+          onSave={handleAddUnion}
+          onCancel={() => setIsAddUnionModalOpen(false)}
         />
       )}
     </main>

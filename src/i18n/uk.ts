@@ -58,6 +58,16 @@ export const uk = {
   noUnion: 'Без прив’язки до союзу',
   cycleDetected: 'Неможливо додати зв’язок: виникне цикл у родоводі',
   parentLinkExists: 'Такий зв’язок уже існує',
+  addUnion: 'Додати союз',
+  unionType: 'Тип союзу',
+  unionMarriage: 'шлюб',
+  unionPartnership: 'партнерство',
+  unionUnknown: 'невідомо',
+  createNewPartner: 'Створити нового партнера',
+  selectExistingPartner: 'Обрати наявного партнера',
+  removeUnion: 'Видалити союз',
+  removeMember: 'Прибрати учасника',
+  editUnionDate: 'Дата союзу',
 } as const
 
 export const devUk = import.meta.env.DEV

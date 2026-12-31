@@ -1,7 +1,9 @@
-import { formatGenealogyDate } from '../core/dates.ts'
+import { useState } from 'react'
+import { formatGenealogyDate, type GenealogyDate } from '../core/dates.ts'
 import type { Event, Id, ParentLink, Person, Union, UnionMember } from '../core/types.ts'
 import { uk } from '../i18n/uk.ts'
 import type { PersonSummary } from '../tree/card-summary.ts'
+import { DateField } from './date-field.tsx'
 
 interface PersonCardProps {
   personId: Id
@@ -19,6 +21,10 @@ interface PersonCardProps {
   onAddParent: () => void
   onAddChild: () => void
   onRemoveParentLink: (parentId: Id, childId: Id) => void
+  onAddUnion: () => void
+  onRemoveUnionMember: (unionId: Id, personId: Id) => void
+  onDeleteUnion: (unionId: Id) => void
+  onUpdateUnionDate: (unionId: Id, date?: GenealogyDate) => void
 }
 
 interface RelativeInfo {
@@ -31,6 +37,7 @@ interface UnionCardInfo {
   id: Id
   typeLabel: string
   dateLabel?: string
+  dateValue?: GenealogyDate
   partners: RelativeInfo[]
 }
 
@@ -62,7 +69,14 @@ export function PersonCard({
   onAddParent,
   onAddChild,
   onRemoveParentLink,
+  onAddUnion,
+  onRemoveUnionMember,
+  onDeleteUnion,
+  onUpdateUnionDate,
 }: PersonCardProps) {
+  const [editingUnionId, setEditingUnionId] = useState<Id | null>(null)
+  const [unionDateVal, setUnionDateVal] = useState<GenealogyDate | undefined>(undefined)
+
   const person = persons.find((p) => p.id === personId)
   if (person === undefined) return null
 
@@ -118,6 +132,7 @@ export function PersonCard({
         id: union.id,
         typeLabel: UNION_TYPE_LABELS[union.type],
         dateLabel,
+        dateValue: unionEvent?.date,
         partners,
       }
     })
@@ -237,17 +252,82 @@ export function PersonCard({
           </div>
 
           <div className="person-card__section">
-            <h4 className="person-card__subtitle">{uk.unions}</h4>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
+              <h4 className="person-card__subtitle" style={{ margin: 0 }}>{uk.unions}</h4>
+              <button
+                type="button"
+                className="button button--secondary person-card__add-btn"
+                onClick={onAddUnion}
+              >
+                + {uk.addUnion}
+              </button>
+            </div>
             {personUnions.length === 0 ? (
               <p className="person-card__empty">{uk.noUnions}</p>
             ) : (
               <ul className="person-card__list">
                 {personUnions.map((union) => (
                   <li key={union.id} className="person-card__item person-card__item--block">
-                    <div>
-                      <strong>{union.typeLabel}</strong>
-                      {union.dateLabel !== undefined && <span> ({union.dateLabel})</span>}
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                      <div>
+                        <strong>{union.typeLabel}</strong>
+                        {union.dateLabel !== undefined && <span> ({union.dateLabel})</span>}
+                      </div>
+                      <div style={{ display: 'flex', gap: '6px' }}>
+                        <button
+                          type="button"
+                          className="person-card__link"
+                          style={{ fontSize: '12px' }}
+                          onClick={() => {
+                            setEditingUnionId(union.id)
+                            setUnionDateVal(union.dateValue)
+                          }}
+                        >
+                          {uk.editUnionDate}
+                        </button>
+                        <button
+                          type="button"
+                          className="person-card__link"
+                          style={{ color: '#b91c1c', fontSize: '12px' }}
+                          title={uk.removeUnion}
+                          onClick={() => onDeleteUnion(union.id)}
+                        >
+                          ✕
+                        </button>
+                      </div>
                     </div>
+
+                    {editingUnionId === union.id && (
+                      <div style={{ marginTop: '8px', padding: '6px', background: '#f8fafc', borderRadius: '6px' }}>
+                        <DateField
+                          label={uk.editUnionDate}
+                          value={unionDateVal}
+                          onChange={setUnionDateVal}
+                        />
+                        <div style={{ display: 'flex', gap: '6px', marginTop: '6px' }}>
+                          <button
+                            type="button"
+                            className="button button--primary"
+                            style={{ fontSize: '12px', padding: '2px 8px' }}
+                            onClick={() => {
+                              onUpdateUnionDate(union.id, unionDateVal)
+                              setEditingUnionId(null)
+                            }}
+                          >
+                            {uk.save}
+                          </button>
+                          <button
+                            type="button"
+                            className="button button--secondary"
+                            style={{ fontSize: '12px', padding: '2px 8px' }}
+                            onClick={() => setEditingUnionId(null)}
+                          >
+                            {uk.cancel}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
                     {union.partners.length > 0 && (
                       <div className="person-card__sublist">
                         <span>{uk.partner}: </span>
@@ -260,6 +340,15 @@ export function PersonCard({
                               onClick={() => onFocusChange(partner.id)}
                             >
                               {partner.name}
+                            </button>
+                            <button
+                              type="button"
+                              className="person-card__link"
+                              style={{ color: '#b91c1c', fontSize: '11px', marginLeft: '4px' }}
+                              title={uk.removeMember}
+                              onClick={() => onRemoveUnionMember(union.id, partner.id)}
+                            >
+                              [✕]
                             </button>
                           </span>
                         ))}
