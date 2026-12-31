@@ -6,7 +6,10 @@ use std::path::Path;
 
 use rusqlite::Connection;
 
-use crate::domain::{DatabaseError, Result};
+use crate::domain::{
+    DatabaseError, Event, GenealogyDate, Id, NewEvent, NewPerson, NewPlace, NewUnion, ParentLink,
+    Person, Place, Result, Sex, Union, UnionMember,
+};
 
 pub const DB_FILE_NAME: &str = "familytree.sqlite3";
 
@@ -135,6 +138,438 @@ impl Database {
     pub fn connection(&self) -> &Connection {
         &self.conn
     }
+
+    fn exists(conn: &Connection, sql: &str, id: &str) -> Result<bool> {
+        let count: i64 = conn.query_row(sql, rusqlite::params![id], |row| row.get(0))?;
+        Ok(count > 0)
+    }
+
+    fn person_exists(conn: &Connection, id: &str) -> Result<bool> {
+        Self::exists(conn, "SELECT COUNT(*) FROM persons WHERE id = ?1", id)
+    }
+
+    fn place_exists(conn: &Connection, id: &str) -> Result<bool> {
+        Self::exists(conn, "SELECT COUNT(*) FROM places WHERE id = ?1", id)
+    }
+
+    fn union_exists(conn: &Connection, id: &str) -> Result<bool> {
+        Self::exists(conn, "SELECT COUNT(*) FROM unions WHERE id = ?1", id)
+    }
+
+    fn event_exists(conn: &Connection, id: &str) -> Result<bool> {
+        Self::exists(conn, "SELECT COUNT(*) FROM events WHERE id = ?1", id)
+    }
+
+    fn resolve_id(conn: &Connection, requested: &Option<Id>, exists_sql: &str) -> Result<Id> {
+        if let Some(id) = requested {
+            if crate::domain::is_blank(id) {
+                return Err(DatabaseError::domain("invalid-id"));
+            }
+            if Self::exists(conn, exists_sql, id)? {
+                return Err(DatabaseError::domain("duplicate-id"));
+            }
+            return Ok(id.clone());
+        }
+        loop {
+            let id = uuid::Uuid::new_v4().to_string();
+            if !Self::exists(conn, exists_sql, &id)? {
+                return Ok(id);
+            }
+        }
+    }
+
+    fn assert_person_name(first_name: &str, last_name: &str) -> Result<()> {
+        if crate::domain::is_blank(first_name) && crate::domain::is_blank(last_name) {
+            return Err(DatabaseError::domain("person-name-required"));
+        }
+        Ok(())
+    }
+
+    fn assert_place_name(name: &str) -> Result<()> {
+        if crate::domain::is_blank(name) {
+            return Err(DatabaseError::domain("place-name-required"));
+        }
+        Ok(())
+    }
+
+    fn row_to_person(row: &rusqlite::Row<'_>) -> Result<Person> {
+        let sex: String = row.get("sex")?;
+        let sex = Sex::from_db_str(&sex)
+            .ok_or_else(|| DatabaseError::InvalidStoredValue(sex.clone()))?;
+        Ok(Person {
+            id: row.get("id")?,
+            first_name: row.get("first_name")?,
+            last_name: row.get("last_name")?,
+            middle_name: row.get("middle_name")?,
+            birth_last_name: row.get("birth_last_name")?,
+            sex,
+            biography: row.get("biography")?,
+        })
+    }
+
+    fn fetch_person(conn: &Connection, id: &str) -> Result<Option<Person>> {
+        let mut stmt = conn.prepare(
+            "SELECT id, first_name, last_name, middle_name, birth_last_name, sex, biography \
+             FROM persons WHERE id = ?1",
+        )?;
+        let mut rows = stmt.query(rusqlite::params![id])?;
+        match rows.next()? {
+            Some(row) => Ok(Some(Self::row_to_person(row)?)),
+            None => Ok(None),
+        }
+    }
+
+    pub fn create_person(&mut self, input: NewPerson) -> Result<Person> {
+        Self::assert_person_name(&input.first_name, &input.last_name)?;
+        let tx = self.conn.transaction()?;
+        let id = Self::resolve_id(
+            &tx,
+            &input.id,
+            "SELECT COUNT(*) FROM persons WHERE id = ?1",
+        )?;
+        let person = Person {
+            id: id.clone(),
+            first_name: input.first_name,
+            last_name: input.last_name,
+            middle_name: input.middle_name,
+            birth_last_name: input.birth_last_name,
+            sex: input.sex,
+            biography: input.biography,
+        };
+        tx.execute(
+            "INSERT INTO persons (id, first_name, last_name, middle_name, birth_last_name, sex, biography) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            rusqlite::params![
+                person.id,
+                person.first_name,
+                person.last_name,
+                person.middle_name,
+                person.birth_last_name,
+                person.sex.as_str(),
+                person.biography
+            ],
+        )?;
+        tx.commit()?;
+        Ok(person)
+    }
+
+    pub fn update_person(&mut self, person: Person) -> Result<Person> {
+        let tx = self.conn.transaction()?;
+        if !Self::person_exists(&tx, &person.id)? {
+            return Err(DatabaseError::domain("person-not-found"));
+        }
+        Self::assert_person_name(&person.first_name, &person.last_name)?;
+        tx.execute(
+            "UPDATE persons SET first_name = ?1, last_name = ?2, middle_name = ?3, \
+             birth_last_name = ?4, sex = ?5, biography = ?6 WHERE id = ?7",
+            rusqlite::params![
+                person.first_name,
+                person.last_name,
+                person.middle_name,
+                person.birth_last_name,
+                person.sex.as_str(),
+                person.biography,
+                person.id
+            ],
+        )?;
+        tx.commit()?;
+        Ok(person)
+    }
+
+    pub fn delete_person(&mut self, id: &str) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        if !Self::person_exists(&tx, id)? {
+            return Err(DatabaseError::domain("person-not-found"));
+        }
+        let affected_unions: Vec<Id> = {
+            let mut stmt = tx.prepare("SELECT union_id FROM union_members WHERE person_id = ?1")?;
+            let mut rows = stmt.query(rusqlite::params![id])?;
+            let mut unions = Vec::new();
+            while let Some(row) = rows.next()? {
+                unions.push(row.get::<_, Id>(0)?);
+            }
+            unions
+        };
+        tx.execute("DELETE FROM events WHERE person_id = ?1", rusqlite::params![id])?;
+        tx.execute(
+            "DELETE FROM parent_links WHERE parent_id = ?1 OR child_id = ?1",
+            rusqlite::params![id],
+        )?;
+        tx.execute(
+            "DELETE FROM union_members WHERE person_id = ?1",
+            rusqlite::params![id],
+        )?;
+        tx.execute("DELETE FROM persons WHERE id = ?1", rusqlite::params![id])?;
+        for union_id in affected_unions {
+            Self::remove_union_if_empty(&tx, &union_id)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn get_person(&self, id: &str) -> Result<Option<Person>> {
+        Self::fetch_person(&self.conn, id)
+    }
+
+    pub fn list_persons(&self) -> Result<Vec<Person>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, first_name, last_name, middle_name, birth_last_name, sex, biography \
+             FROM persons ORDER BY rowid",
+        )?;
+        let mut rows = stmt.query([])?;
+        let mut persons = Vec::new();
+        while let Some(row) = rows.next()? {
+            persons.push(Self::row_to_person(row)?);
+        }
+        Ok(persons)
+    }
+
+    pub fn create_place(&mut self, input: NewPlace) -> Result<Place> {
+        Self::assert_place_name(&input.name)?;
+        let tx = self.conn.transaction()?;
+        let id = Self::resolve_id(
+            &tx,
+            &input.id,
+            "SELECT COUNT(*) FROM places WHERE id = ?1",
+        )?;
+        let place = Place {
+            id,
+            name: input.name,
+        };
+        tx.execute(
+            "INSERT INTO places (id, name) VALUES (?1, ?2)",
+            rusqlite::params![place.id, place.name],
+        )?;
+        tx.commit()?;
+        Ok(place)
+    }
+
+    pub fn update_place(&mut self, place: Place) -> Result<Place> {
+        let tx = self.conn.transaction()?;
+        if !Self::place_exists(&tx, &place.id)? {
+            return Err(DatabaseError::domain("place-not-found"));
+        }
+        Self::assert_place_name(&place.name)?;
+        tx.execute(
+            "UPDATE places SET name = ?1 WHERE id = ?2",
+            rusqlite::params![place.name, place.id],
+        )?;
+        tx.commit()?;
+        Ok(place)
+    }
+
+    pub fn delete_place(&mut self, id: &str) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        if !Self::place_exists(&tx, id)? {
+            return Err(DatabaseError::domain("place-not-found"));
+        }
+        tx.execute(
+            "UPDATE events SET place_id = NULL WHERE place_id = ?1",
+            rusqlite::params![id],
+        )?;
+        tx.execute("DELETE FROM places WHERE id = ?1", rusqlite::params![id])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn get_place(&self, id: &str) -> Result<Option<Place>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, name FROM places WHERE id = ?1")?;
+        let mut rows = stmt.query(rusqlite::params![id])?;
+        match rows.next()? {
+            Some(row) => Ok(Some(Place {
+                id: row.get("id")?,
+                name: row.get("name")?,
+            })),
+            None => Ok(None),
+        }
+    }
+
+    pub fn list_places(&self) -> Result<Vec<Place>> {
+        let mut stmt = self.conn.prepare("SELECT id, name FROM places ORDER BY rowid")?;
+        let mut rows = stmt.query([])?;
+        let mut places = Vec::new();
+        while let Some(row) = rows.next()? {
+            places.push(Place {
+                id: row.get("id")?,
+                name: row.get("name")?,
+            });
+        }
+        Ok(places)
+    }
+
+    fn delete_union_internal(conn: &Connection, union_id: &str) -> Result<()> {
+        conn.execute(
+            "DELETE FROM union_members WHERE union_id = ?1",
+            rusqlite::params![union_id],
+        )?;
+        conn.execute(
+            "DELETE FROM events WHERE union_id = ?1",
+            rusqlite::params![union_id],
+        )?;
+        conn.execute(
+            "UPDATE parent_links SET union_id = NULL WHERE union_id = ?1",
+            rusqlite::params![union_id],
+        )?;
+        conn.execute("DELETE FROM unions WHERE id = ?1", rusqlite::params![union_id])?;
+        Ok(())
+    }
+
+    fn remove_union_if_empty(conn: &Connection, union_id: &str) -> Result<()> {
+        if !Self::union_exists(conn, union_id)? {
+            return Ok(());
+        }
+        let count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM union_members WHERE union_id = ?1",
+            rusqlite::params![union_id],
+            |row| row.get(0),
+        )?;
+        if count == 0 {
+            Self::delete_union_internal(conn, union_id)?;
+        }
+        Ok(())
+    }
+
+    pub fn create_union(&mut self, input: NewUnion) -> Result<Union> {
+        let tx = self.conn.transaction()?;
+        let id = Self::resolve_id(
+            &tx,
+            &input.id,
+            "SELECT COUNT(*) FROM unions WHERE id = ?1",
+        )?;
+        let union = Union {
+            id,
+            union_type: input.union_type,
+        };
+        tx.execute(
+            "INSERT INTO unions (id, type) VALUES (?1, ?2)",
+            rusqlite::params![union.id, union.union_type.as_str()],
+        )?;
+        tx.commit()?;
+        Ok(union)
+    }
+
+    pub fn update_union(&mut self, union: Union) -> Result<Union> {
+        let tx = self.conn.transaction()?;
+        if !Self::union_exists(&tx, &union.id)? {
+            return Err(DatabaseError::domain("union-not-found"));
+        }
+        tx.execute(
+            "UPDATE unions SET type = ?1 WHERE id = ?2",
+            rusqlite::params![union.union_type.as_str(), union.id],
+        )?;
+        tx.commit()?;
+        Ok(union)
+    }
+
+    pub fn delete_union(&mut self, id: &str) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        if !Self::union_exists(&tx, id)? {
+            return Err(DatabaseError::domain("union-not-found"));
+        }
+        Self::delete_union_internal(&tx, id)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn get_union(&self, id: &str) -> Result<Option<Union>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, type FROM unions WHERE id = ?1")?;
+        let mut rows = stmt.query(rusqlite::params![id])?;
+        match rows.next()? {
+            Some(row) => Ok(Some(Self::row_to_union(row)?)),
+            None => Ok(None),
+        }
+    }
+
+    fn row_to_union(row: &rusqlite::Row<'_>) -> Result<Union> {
+        let raw: String = row.get("type")?;
+        let union_type = crate::domain::UnionType::from_db_str(&raw)
+            .ok_or_else(|| DatabaseError::InvalidStoredValue(raw.clone()))?;
+        Ok(Union {
+            id: row.get("id")?,
+            union_type,
+        })
+    }
+
+    pub fn list_unions(&self) -> Result<Vec<Union>> {
+        let mut stmt = self.conn.prepare("SELECT id, type FROM unions ORDER BY rowid")?;
+        let mut rows = stmt.query([])?;
+        let mut unions = Vec::new();
+        while let Some(row) = rows.next()? {
+            unions.push(Self::row_to_union(row)?);
+        }
+        Ok(unions)
+    }
+
+    fn union_member_exists(conn: &Connection, union_id: &str, person_id: &str) -> Result<bool> {
+        let count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM union_members WHERE union_id = ?1 AND person_id = ?2",
+            rusqlite::params![union_id, person_id],
+            |row| row.get(0),
+        )?;
+        Ok(count > 0)
+    }
+
+    pub fn add_union_member(&mut self, union_id: &str, person_id: &str) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        if !Self::union_exists(&tx, union_id)? {
+            return Err(DatabaseError::domain("union-not-found"));
+        }
+        if !Self::person_exists(&tx, person_id)? {
+            return Err(DatabaseError::domain("person-not-found"));
+        }
+        if Self::union_member_exists(&tx, union_id, person_id)? {
+            return Err(DatabaseError::domain("union-member-exists"));
+        }
+        tx.execute(
+            "INSERT INTO union_members (union_id, person_id) VALUES (?1, ?2)",
+            rusqlite::params![union_id, person_id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn remove_union_member(&mut self, union_id: &str, person_id: &str) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        if !Self::union_exists(&tx, union_id)? {
+            return Err(DatabaseError::domain("union-not-found"));
+        }
+        if !Self::union_member_exists(&tx, union_id, person_id)? {
+            return Err(DatabaseError::domain("union-member-not-found"));
+        }
+        tx.execute(
+            "DELETE FROM union_members WHERE union_id = ?1 AND person_id = ?2",
+            rusqlite::params![union_id, person_id],
+        )?;
+        tx.execute(
+            "UPDATE parent_links SET union_id = NULL WHERE union_id = ?1 AND parent_id = ?2",
+            rusqlite::params![union_id, person_id],
+        )?;
+        Self::remove_union_if_empty(&tx, union_id)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn list_union_members(&self, union_id: &str) -> Result<Vec<UnionMember>> {
+        if !Self::union_exists(&self.conn, union_id)? {
+            return Err(DatabaseError::domain("union-not-found"));
+        }
+        let mut stmt = self.conn.prepare(
+            "SELECT union_id, person_id FROM union_members WHERE union_id = ?1 ORDER BY rowid",
+        )?;
+        let mut rows = stmt.query(rusqlite::params![union_id])?;
+        let mut members = Vec::new();
+        while let Some(row) = rows.next()? {
+            members.push(UnionMember {
+                union_id: row.get("union_id")?,
+                person_id: row.get("person_id")?,
+            });
+        }
+        Ok(members)
+    }
 }
 
 #[cfg(test)]
@@ -237,5 +672,451 @@ mod tests {
             assert_eq!(name, "A");
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn fresh() -> Database {
+        Database::open_in_memory().unwrap()
+    }
+
+    fn err_code<T: std::fmt::Debug>(result: Result<T>) -> &'static str {
+        result.unwrap_err().code()
+    }
+
+    fn seed_person(db: &mut Database, id: &str) -> Person {
+        db.create_person(NewPerson {
+            id: Some(id.to_string()),
+            first_name: id.to_string(),
+            last_name: String::new(),
+            middle_name: None,
+            birth_last_name: None,
+            sex: crate::domain::Sex::Unknown,
+            biography: None,
+        })
+        .unwrap()
+    }
+
+    fn seed_union(db: &mut Database, id: &str) -> Union {
+        db.create_union(NewUnion {
+            id: Some(id.to_string()),
+            union_type: crate::domain::UnionType::Marriage,
+        })
+        .unwrap()
+    }
+
+    fn sorted_person_ids(db: &Database) -> Vec<String> {
+        let mut ids: Vec<String> = db
+            .list_persons()
+            .unwrap()
+            .into_iter()
+            .map(|person| person.id)
+            .collect();
+        ids.sort();
+        ids
+    }
+
+    fn sorted_member_ids(db: &Database, union_id: &str) -> Vec<String> {
+        let mut ids: Vec<String> = db
+            .list_union_members(union_id)
+            .unwrap()
+            .into_iter()
+            .map(|member| member.person_id)
+            .collect();
+        ids.sort();
+        ids
+    }
+
+    #[test]
+    fn contract_person_generated_id_and_fields() {
+        let mut db = fresh();
+        let created = db
+            .create_person(NewPerson {
+                id: None,
+                first_name: "Тарас".to_string(),
+                last_name: "Шевченко".to_string(),
+                middle_name: Some("Григорович".to_string()),
+                birth_last_name: Some("Шевченко".to_string()),
+                sex: crate::domain::Sex::Male,
+                biography: Some("Поет".to_string()),
+            })
+            .unwrap();
+        assert!(!created.id.is_empty());
+        assert_eq!(db.get_person(&created.id).unwrap(), Some(created.clone()));
+        let second = seed_person(&mut db, "other");
+        assert_ne!(second.id, created.id);
+    }
+
+    #[test]
+    fn contract_person_explicit_duplicate_and_blank_id() {
+        let mut db = fresh();
+        let created = db
+            .create_person(NewPerson {
+                id: Some("p1".to_string()),
+                first_name: "Іван".to_string(),
+                last_name: String::new(),
+                middle_name: None,
+                birth_last_name: None,
+                sex: crate::domain::Sex::Unknown,
+                biography: None,
+            })
+            .unwrap();
+        assert_eq!(created.id, "p1");
+        assert_eq!(
+            err_code(db.create_person(NewPerson {
+                id: Some("p1".to_string()),
+                first_name: "Інший".to_string(),
+                last_name: String::new(),
+                middle_name: None,
+                birth_last_name: None,
+                sex: crate::domain::Sex::Unknown,
+                biography: None,
+            })),
+            "duplicate-id"
+        );
+        assert_eq!(
+            err_code(db.create_person(NewPerson {
+                id: Some("   ".to_string()),
+                first_name: "Інший".to_string(),
+                last_name: String::new(),
+                middle_name: None,
+                birth_last_name: None,
+                sex: crate::domain::Sex::Unknown,
+                biography: None,
+            })),
+            "invalid-id"
+        );
+    }
+
+    #[test]
+    fn contract_person_name_required() {
+        let mut db = fresh();
+        for (first, last) in [("", ""), ("   ", "  ")] {
+            assert_eq!(
+                err_code(db.create_person(NewPerson {
+                    id: None,
+                    first_name: first.to_string(),
+                    last_name: last.to_string(),
+                    middle_name: None,
+                    birth_last_name: None,
+                    sex: crate::domain::Sex::Unknown,
+                    biography: None,
+                })),
+                "person-name-required"
+            );
+        }
+        // Name is validated before the id, as in MemoryRepository.
+        assert_eq!(
+            err_code(db.create_person(NewPerson {
+                id: Some("  ".to_string()),
+                first_name: String::new(),
+                last_name: String::new(),
+                middle_name: None,
+                birth_last_name: None,
+                sex: crate::domain::Sex::Unknown,
+                biography: None,
+            })),
+            "person-name-required"
+        );
+        let surname_only = db
+            .create_person(NewPerson {
+                id: None,
+                first_name: String::new(),
+                last_name: "Шевченко".to_string(),
+                middle_name: None,
+                birth_last_name: None,
+                sex: crate::domain::Sex::Unknown,
+                biography: None,
+            })
+            .unwrap();
+        assert_eq!(surname_only.last_name, "Шевченко");
+        let name_only = db
+            .create_person(NewPerson {
+                id: None,
+                first_name: "Тарас".to_string(),
+                last_name: String::new(),
+                middle_name: None,
+                birth_last_name: None,
+                sex: crate::domain::Sex::Male,
+                biography: None,
+            })
+            .unwrap();
+        assert_eq!(name_only.first_name, "Тарас");
+    }
+
+    #[test]
+    fn contract_person_missing_and_list() {
+        let mut db = fresh();
+        assert_eq!(db.get_person("missing").unwrap(), None);
+        seed_person(&mut db, "a");
+        seed_person(&mut db, "b");
+        assert_eq!(sorted_person_ids(&db), vec!["a", "b"]);
+    }
+
+    #[test]
+    fn contract_person_update() {
+        let mut db = fresh();
+        assert_eq!(
+            err_code(db.update_person(Person {
+                id: "missing".to_string(),
+                first_name: "A".to_string(),
+                last_name: String::new(),
+                middle_name: None,
+                birth_last_name: None,
+                sex: crate::domain::Sex::Unknown,
+                biography: None,
+            })),
+            "person-not-found"
+        );
+        let created = seed_person(&mut db, "p1");
+        let updated = db
+            .update_person(Person {
+                first_name: "Олена".to_string(),
+                last_name: "Коваль".to_string(),
+                middle_name: Some("Іванівна".to_string()),
+                sex: crate::domain::Sex::Female,
+                biography: Some("Лікар".to_string()),
+                ..created.clone()
+            })
+            .unwrap();
+        assert_eq!(db.get_person("p1").unwrap(), Some(updated.clone()));
+        assert_eq!(
+            err_code(db.update_person(Person {
+                first_name: String::new(),
+                last_name: " ".to_string(),
+                ..created
+            })),
+            "person-name-required"
+        );
+        assert_eq!(db.get_person("p1").unwrap(), Some(updated));
+    }
+
+    #[test]
+    fn contract_person_delete() {
+        let mut db = fresh();
+        assert_eq!(err_code(db.delete_person("missing")), "person-not-found");
+        seed_person(&mut db, "p1");
+        db.delete_person("p1").unwrap();
+        assert_eq!(db.get_person("p1").unwrap(), None);
+        assert!(db.list_persons().unwrap().is_empty());
+    }
+
+    #[test]
+    fn contract_place_crud() {
+        let mut db = fresh();
+        let created = db
+            .create_place(NewPlace {
+                id: None,
+                name: "Київ".to_string(),
+            })
+            .unwrap();
+        assert!(!created.id.is_empty());
+        assert_eq!(db.get_place(&created.id).unwrap(), Some(created.clone()));
+        let explicit = db
+            .create_place(NewPlace {
+                id: Some("pl".to_string()),
+                name: "Львів".to_string(),
+            })
+            .unwrap();
+        assert_eq!(explicit.id, "pl");
+        assert_eq!(db.get_place("missing").unwrap(), None);
+        let mut ids: Vec<String> = db
+            .list_places()
+            .unwrap()
+            .into_iter()
+            .map(|place| place.id)
+            .collect();
+        ids.sort();
+        let mut expected = vec![created.id.clone(), "pl".to_string()];
+        expected.sort();
+        assert_eq!(ids, expected);
+
+        let updated = db
+            .update_place(Place {
+                id: created.id.clone(),
+                name: "Київська губернія".to_string(),
+            })
+            .unwrap();
+        assert_eq!(db.get_place(&created.id).unwrap(), Some(updated));
+    }
+
+    #[test]
+    fn contract_place_rejects_invalid() {
+        let mut db = fresh();
+        for name in ["", "  "] {
+            assert_eq!(
+                err_code(db.create_place(NewPlace {
+                    id: None,
+                    name: name.to_string(),
+                })),
+                "place-name-required"
+            );
+        }
+        assert_eq!(
+            err_code(db.create_place(NewPlace {
+                id: Some(" ".to_string()),
+                name: "Київ".to_string(),
+            })),
+            "invalid-id"
+        );
+        let place = db
+            .create_place(NewPlace {
+                id: Some("pl".to_string()),
+                name: "Київ".to_string(),
+            })
+            .unwrap();
+        assert_eq!(
+            err_code(db.create_place(NewPlace {
+                id: Some("pl".to_string()),
+                name: "Інше".to_string(),
+            })),
+            "duplicate-id"
+        );
+        assert_eq!(
+            err_code(db.update_place(Place {
+                id: "missing".to_string(),
+                name: "Інше".to_string(),
+            })),
+            "place-not-found"
+        );
+        assert_eq!(
+            err_code(db.update_place(Place {
+                name: " ".to_string(),
+                ..place.clone()
+            })),
+            "place-name-required"
+        );
+        assert_eq!(db.get_place("pl").unwrap(), Some(place));
+    }
+
+    #[test]
+    fn contract_union_crud() {
+        let mut db = fresh();
+        let created = db
+            .create_union(NewUnion {
+                id: None,
+                union_type: crate::domain::UnionType::Marriage,
+            })
+            .unwrap();
+        assert!(!created.id.is_empty());
+        assert_eq!(db.get_union(&created.id).unwrap(), Some(created.clone()));
+        let explicit = db
+            .create_union(NewUnion {
+                id: Some("u1".to_string()),
+                union_type: crate::domain::UnionType::Partnership,
+            })
+            .unwrap();
+        assert_eq!(
+            explicit,
+            Union {
+                id: "u1".to_string(),
+                union_type: crate::domain::UnionType::Partnership,
+            }
+        );
+        let unknown = db
+            .create_union(NewUnion {
+                id: None,
+                union_type: crate::domain::UnionType::Unknown,
+            })
+            .unwrap();
+        assert_eq!(unknown.union_type, crate::domain::UnionType::Unknown);
+        assert_eq!(db.get_union("missing").unwrap(), None);
+        let mut ids: Vec<String> = db
+            .list_unions()
+            .unwrap()
+            .into_iter()
+            .map(|union| union.id)
+            .collect();
+        ids.sort();
+        let mut expected = vec![created.id.clone(), "u1".to_string(), unknown.id.clone()];
+        expected.sort();
+        assert_eq!(ids, expected);
+
+        let updated = db
+            .update_union(Union {
+                id: "u1".to_string(),
+                union_type: crate::domain::UnionType::Marriage,
+            })
+            .unwrap();
+        assert_eq!(updated.union_type, crate::domain::UnionType::Marriage);
+        assert_eq!(
+            err_code(db.update_union(Union {
+                id: "missing".to_string(),
+                union_type: crate::domain::UnionType::Marriage,
+            })),
+            "union-not-found"
+        );
+        assert_eq!(
+            err_code(db.create_union(NewUnion {
+                id: Some("u1".to_string()),
+                union_type: crate::domain::UnionType::Unknown,
+            })),
+            "duplicate-id"
+        );
+    }
+
+    #[test]
+    fn contract_union_members_add_list_remove() {
+        let mut db = fresh();
+        let union = seed_union(&mut db, "u1");
+        let a = seed_person(&mut db, "a");
+        let b = seed_person(&mut db, "b");
+        assert!(db.list_union_members(&union.id).unwrap().is_empty());
+
+        assert_eq!(
+            err_code(db.add_union_member("missing", &a.id)),
+            "union-not-found"
+        );
+        assert_eq!(
+            err_code(db.add_union_member(&union.id, "missing")),
+            "person-not-found"
+        );
+        db.add_union_member(&union.id, &a.id).unwrap();
+        assert_eq!(
+            err_code(db.add_union_member(&union.id, &a.id)),
+            "union-member-exists"
+        );
+        db.add_union_member(&union.id, &b.id).unwrap();
+        assert_eq!(sorted_member_ids(&db, &union.id), vec!["a", "b"]);
+
+        assert_eq!(
+            err_code(db.remove_union_member("missing", &a.id)),
+            "union-not-found"
+        );
+        assert_eq!(
+            err_code(db.remove_union_member(&union.id, "missing")),
+            "union-member-not-found"
+        );
+        db.remove_union_member(&union.id, &a.id).unwrap();
+        assert_eq!(sorted_member_ids(&db, &union.id), vec!["b"]);
+        assert!(db.get_union(&union.id).unwrap().is_some());
+        assert!(db.get_person(&a.id).unwrap().is_some());
+    }
+
+    #[test]
+    fn contract_union_single_member_allowed() {
+        let mut db = fresh();
+        let union = seed_union(&mut db, "u1");
+        let a = seed_person(&mut db, "a");
+        db.add_union_member(&union.id, &a.id).unwrap();
+        assert_eq!(sorted_member_ids(&db, &union.id), vec!["a"]);
+    }
+
+    #[test]
+    fn contract_union_members_missing_union() {
+        let db = fresh();
+        assert_eq!(err_code(db.list_union_members("missing")), "union-not-found");
+    }
+
+    #[test]
+    fn removing_last_member_deletes_empty_union() {
+        let mut db = fresh();
+        let union = seed_union(&mut db, "u1");
+        let a = seed_person(&mut db, "a");
+        db.add_union_member(&union.id, &a.id).unwrap();
+        db.remove_union_member(&union.id, &a.id).unwrap();
+        assert_eq!(db.get_union(&union.id).unwrap(), None);
+        assert_eq!(
+            err_code(db.list_union_members(&union.id)),
+            "union-not-found"
+        );
     }
 }
