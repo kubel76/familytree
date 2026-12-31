@@ -662,6 +662,211 @@ impl Database {
         }
         Ok(links)
     }
+
+    fn validate_event(
+        conn: &Connection,
+        person_id: Option<&str>,
+        union_id: Option<&str>,
+        place_id: Option<&str>,
+        date: Option<&GenealogyDate>,
+    ) -> Result<()> {
+        match (person_id, union_id) {
+            (None, None) => return Err(DatabaseError::domain("event-target-required")),
+            (Some(_), Some(_)) => return Err(DatabaseError::domain("event-target-conflict")),
+            _ => {}
+        }
+        if let Some(person_id) = person_id {
+            if !Self::person_exists(conn, person_id)? {
+                return Err(DatabaseError::domain("person-not-found"));
+            }
+        }
+        if let Some(union_id) = union_id {
+            if !Self::union_exists(conn, union_id)? {
+                return Err(DatabaseError::domain("union-not-found"));
+            }
+        }
+        if let Some(place_id) = place_id {
+            if !Self::place_exists(conn, place_id)? {
+                return Err(DatabaseError::domain("place-not-found"));
+            }
+        }
+        if let Some(date) = date {
+            if crate::domain::validate_genealogy_date(date).is_some() {
+                return Err(DatabaseError::domain("invalid-date"));
+            }
+        }
+        Ok(())
+    }
+
+    fn demote_other_primary_events(conn: &Connection, event: &Event) -> Result<()> {
+        if !event.is_primary {
+            return Ok(());
+        }
+        conn.execute(
+            "UPDATE events SET is_primary = 0 \
+             WHERE id != ?1 AND is_primary = 1 AND type = ?2 \
+             AND person_id IS ?3 AND union_id IS ?4",
+            rusqlite::params![
+                event.id,
+                event.event_type.as_str(),
+                event.person_id,
+                event.union_id
+            ],
+        )?;
+        Ok(())
+    }
+
+    fn row_to_event(row: &rusqlite::Row<'_>) -> Result<Event> {
+        let qualifier: Option<String> = row.get("date_qualifier")?;
+        let date = match qualifier {
+            Some(raw) => {
+                let qualifier = crate::domain::DateQualifier::from_db_str(&raw)
+                    .ok_or_else(|| DatabaseError::InvalidStoredValue(raw.clone()))?;
+                let value: Option<String> = row.get("date_value")?;
+                let value = value
+                    .ok_or_else(|| DatabaseError::InvalidStoredValue("date_value".to_string()))?;
+                Some(GenealogyDate {
+                    qualifier,
+                    value,
+                    date_to: row.get("date_to")?,
+                })
+            }
+            None => None,
+        };
+        let is_primary: i64 = row.get("is_primary")?;
+        Ok(Event {
+            id: row.get("id")?,
+            person_id: row.get("person_id")?,
+            union_id: row.get("union_id")?,
+            event_type: crate::domain::EventType::from_db_str(
+                &row.get::<_, String>("type")?,
+            )
+            .ok_or_else(|| {
+                DatabaseError::InvalidStoredValue(
+                    row.get::<_, String>("type").unwrap_or_default(),
+                )
+            })?,
+            date,
+            place_id: row.get("place_id")?,
+            description: row.get("description")?,
+            is_primary: is_primary != 0,
+        })
+    }
+
+    fn fetch_event(conn: &Connection, id: &str) -> Result<Option<Event>> {
+        let mut stmt = conn.prepare(
+            "SELECT id, person_id, union_id, type, date_qualifier, date_value, date_to, \
+             place_id, description, is_primary FROM events WHERE id = ?1",
+        )?;
+        let mut rows = stmt.query(rusqlite::params![id])?;
+        match rows.next()? {
+            Some(row) => Ok(Some(Self::row_to_event(row)?)),
+            None => Ok(None),
+        }
+    }
+
+    pub fn create_event(&mut self, input: NewEvent) -> Result<Event> {
+        let tx = self.conn.transaction()?;
+        Self::validate_event(
+            &tx,
+            input.person_id.as_deref(),
+            input.union_id.as_deref(),
+            input.place_id.as_deref(),
+            input.date.as_ref(),
+        )?;
+        let id = Self::resolve_id(&tx, &input.id, "SELECT COUNT(*) FROM events WHERE id = ?1")?;
+        let event = Event {
+            id,
+            person_id: input.person_id,
+            union_id: input.union_id,
+            event_type: input.event_type,
+            date: input.date,
+            place_id: input.place_id,
+            description: input.description,
+            is_primary: input.is_primary,
+        };
+        Self::demote_other_primary_events(&tx, &event)?;
+        tx.execute(
+            "INSERT INTO events (id, person_id, union_id, type, date_qualifier, date_value, \
+             date_to, place_id, description, is_primary) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            rusqlite::params![
+                event.id,
+                event.person_id,
+                event.union_id,
+                event.event_type.as_str(),
+                event.date.as_ref().map(|date| date.qualifier.as_str()),
+                event.date.as_ref().map(|date| &date.value),
+                event.date.as_ref().and_then(|date| date.date_to.as_deref()),
+                event.place_id,
+                event.description,
+                i64::from(event.is_primary)
+            ],
+        )?;
+        tx.commit()?;
+        Ok(event)
+    }
+
+    pub fn update_event(&mut self, event: Event) -> Result<Event> {
+        let tx = self.conn.transaction()?;
+        if !Self::event_exists(&tx, &event.id)? {
+            return Err(DatabaseError::domain("event-not-found"));
+        }
+        Self::validate_event(
+            &tx,
+            event.person_id.as_deref(),
+            event.union_id.as_deref(),
+            event.place_id.as_deref(),
+            event.date.as_ref(),
+        )?;
+        Self::demote_other_primary_events(&tx, &event)?;
+        tx.execute(
+            "UPDATE events SET person_id = ?1, union_id = ?2, type = ?3, date_qualifier = ?4, \
+             date_value = ?5, date_to = ?6, place_id = ?7, description = ?8, is_primary = ?9 \
+             WHERE id = ?10",
+            rusqlite::params![
+                event.person_id,
+                event.union_id,
+                event.event_type.as_str(),
+                event.date.as_ref().map(|date| date.qualifier.as_str()),
+                event.date.as_ref().map(|date| &date.value),
+                event.date.as_ref().and_then(|date| date.date_to.as_deref()),
+                event.place_id,
+                event.description,
+                i64::from(event.is_primary),
+                event.id
+            ],
+        )?;
+        tx.commit()?;
+        Ok(event)
+    }
+
+    pub fn delete_event(&mut self, id: &str) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        if !Self::event_exists(&tx, id)? {
+            return Err(DatabaseError::domain("event-not-found"));
+        }
+        tx.execute("DELETE FROM events WHERE id = ?1", rusqlite::params![id])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn get_event(&self, id: &str) -> Result<Option<Event>> {
+        Self::fetch_event(&self.conn, id)
+    }
+
+    pub fn list_events(&self) -> Result<Vec<Event>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, person_id, union_id, type, date_qualifier, date_value, date_to, \
+             place_id, description, is_primary FROM events ORDER BY rowid",
+        )?;
+        let mut rows = stmt.query([])?;
+        let mut events = Vec::new();
+        while let Some(row) = rows.next()? {
+            events.push(Self::row_to_event(row)?);
+        }
+        Ok(events)
+    }
 }
 
 #[cfg(test)]
@@ -1365,5 +1570,455 @@ mod tests {
             db.list_parent_links().unwrap()[0].union_id.as_deref(),
             Some("u1")
         );
+    }
+
+    fn exact(value: &str) -> GenealogyDate {
+        GenealogyDate {
+            qualifier: crate::domain::DateQualifier::Exact,
+            value: value.to_string(),
+            date_to: None,
+        }
+    }
+
+    fn person_event(
+        db: &mut Database,
+        person_id: &str,
+        event_type: crate::domain::EventType,
+        date: Option<GenealogyDate>,
+        is_primary: bool,
+    ) -> Event {
+        db.create_event(NewEvent {
+            id: None,
+            person_id: Some(person_id.to_string()),
+            union_id: None,
+            event_type,
+            date,
+            place_id: None,
+            description: None,
+            is_primary,
+        })
+        .unwrap()
+    }
+
+    fn is_primary_of(db: &Database, event_id: &str) -> bool {
+        db.get_event(event_id).unwrap().unwrap().is_primary
+    }
+
+    #[test]
+    fn contract_event_create_and_read_person_and_union() {
+        use crate::domain::EventType;
+        let mut db = fresh();
+        seed_person(&mut db, "p1");
+        db.create_place(NewPlace {
+            id: Some("pl".to_string()),
+            name: "Київ".to_string(),
+        })
+        .unwrap();
+        let created = db
+            .create_event(NewEvent {
+                id: None,
+                person_id: Some("p1".to_string()),
+                union_id: None,
+                event_type: EventType::Birth,
+                date: Some(exact("1850-03-12")),
+                place_id: Some("pl".to_string()),
+                description: Some("запис у метриці".to_string()),
+                is_primary: true,
+            })
+            .unwrap();
+        assert!(!created.id.is_empty());
+        assert_eq!(db.get_event(&created.id).unwrap(), Some(created.clone()));
+
+        seed_union(&mut db, "u1");
+        let union_event = db
+            .create_event(NewEvent {
+                id: None,
+                person_id: None,
+                union_id: Some("u1".to_string()),
+                event_type: EventType::Marriage,
+                date: Some(exact("1875")),
+                place_id: None,
+                description: None,
+                is_primary: true,
+            })
+            .unwrap();
+        assert_eq!(union_event.union_id.as_deref(), Some("u1"));
+        assert_eq!(db.get_event(&union_event.id).unwrap(), Some(union_event));
+        assert_eq!(db.get_event("missing").unwrap(), None);
+    }
+
+    #[test]
+    fn contract_event_explicit_and_duplicate_id() {
+        use crate::domain::EventType;
+        let mut db = fresh();
+        seed_person(&mut db, "p1");
+        let created = db
+            .create_event(NewEvent {
+                id: Some("e1".to_string()),
+                person_id: Some("p1".to_string()),
+                union_id: None,
+                event_type: EventType::Birth,
+                date: None,
+                place_id: None,
+                description: None,
+                is_primary: true,
+            })
+            .unwrap();
+        assert_eq!(created.id, "e1");
+        assert_eq!(
+            err_code(db.create_event(NewEvent {
+                id: Some("e1".to_string()),
+                person_id: Some("p1".to_string()),
+                union_id: None,
+                event_type: EventType::Death,
+                date: None,
+                place_id: None,
+                description: None,
+                is_primary: true,
+            })),
+            "duplicate-id"
+        );
+    }
+
+    #[test]
+    fn contract_event_requires_exactly_one_existing_target() {
+        use crate::domain::EventType;
+        let mut db = fresh();
+        seed_person(&mut db, "p1");
+        seed_union(&mut db, "u1");
+        let base = |person_id: Option<&str>, union_id: Option<&str>, place_id: Option<&str>| {
+            NewEvent {
+                id: None,
+                person_id: person_id.map(str::to_string),
+                union_id: union_id.map(str::to_string),
+                event_type: EventType::Birth,
+                date: None,
+                place_id: place_id.map(str::to_string),
+                description: None,
+                is_primary: true,
+            }
+        };
+        assert_eq!(
+            err_code(db.create_event(base(None, None, None))),
+            "event-target-required"
+        );
+        assert_eq!(
+            err_code(db.create_event(base(Some("p1"), Some("u1"), None))),
+            "event-target-conflict"
+        );
+        assert_eq!(
+            err_code(db.create_event(base(Some("missing"), None, None))),
+            "person-not-found"
+        );
+        assert_eq!(
+            err_code(db.create_event(base(None, Some("missing"), None))),
+            "union-not-found"
+        );
+        assert_eq!(
+            err_code(db.create_event(base(Some("p1"), None, Some("missing")))),
+            "place-not-found"
+        );
+        assert!(db.list_events().unwrap().is_empty());
+    }
+
+    #[test]
+    fn contract_event_invalid_dates_rejected() {
+        use crate::domain::{DateQualifier, EventType};
+        let mut db = fresh();
+        seed_person(&mut db, "p1");
+        let invalid_dates = [
+            exact("2023-02-29"),
+            GenealogyDate {
+                qualifier: DateQualifier::Between,
+                value: "1850".to_string(),
+                date_to: None,
+            },
+            GenealogyDate {
+                qualifier: DateQualifier::Between,
+                value: "1852".to_string(),
+                date_to: Some("1850".to_string()),
+            },
+            GenealogyDate {
+                qualifier: DateQualifier::About,
+                value: "1850".to_string(),
+                date_to: Some("1851".to_string()),
+            },
+        ];
+        for date in invalid_dates {
+            assert_eq!(
+                err_code(db.create_event(NewEvent {
+                    id: None,
+                    person_id: Some("p1".to_string()),
+                    union_id: None,
+                    event_type: EventType::Birth,
+                    date: Some(date),
+                    place_id: None,
+                    description: None,
+                    is_primary: true,
+                })),
+                "invalid-date"
+            );
+        }
+        let valid = db
+            .create_event(NewEvent {
+                id: None,
+                person_id: Some("p1".to_string()),
+                union_id: None,
+                event_type: EventType::Birth,
+                date: Some(exact("1850")),
+                place_id: None,
+                description: None,
+                is_primary: true,
+            })
+            .unwrap();
+        // Date validation runs before id resolution, as in memory.
+        assert_eq!(
+            err_code(db.create_event(NewEvent {
+                id: Some(valid.id.clone()),
+                person_id: Some("p1".to_string()),
+                union_id: None,
+                event_type: EventType::Death,
+                date: Some(exact("2023-02-29")),
+                place_id: None,
+                description: None,
+                is_primary: true,
+            })),
+            "invalid-date"
+        );
+        assert_eq!(
+            err_code(db.update_event(Event {
+                date: Some(exact("2023-02-29")),
+                ..valid.clone()
+            })),
+            "invalid-date"
+        );
+        assert_eq!(
+            db.get_event(&valid.id).unwrap().unwrap().date,
+            Some(exact("1850"))
+        );
+    }
+
+    #[test]
+    fn contract_event_one_primary_per_target_and_type() {
+        use crate::domain::EventType;
+        let mut db = fresh();
+        seed_person(&mut db, "p1");
+        seed_person(&mut db, "p2");
+        let first = person_event(&mut db, "p1", EventType::Birth, Some(exact("1850")), true);
+        let non_primary =
+            person_event(&mut db, "p1", EventType::Birth, Some(exact("1851")), false);
+        assert!(is_primary_of(&db, &first.id));
+
+        let second = person_event(&mut db, "p1", EventType::Birth, Some(exact("1852")), true);
+        assert!(!is_primary_of(&db, &first.id));
+        assert!(!is_primary_of(&db, &non_primary.id));
+        assert!(is_primary_of(&db, &second.id));
+
+        let death = person_event(&mut db, "p1", EventType::Death, Some(exact("1920")), true);
+        assert!(is_primary_of(&db, &second.id));
+        assert!(is_primary_of(&db, &death.id));
+
+        let other_birth =
+            person_event(&mut db, "p2", EventType::Birth, Some(exact("1860")), true);
+        assert!(is_primary_of(&db, &second.id));
+        assert!(is_primary_of(&db, &other_birth.id));
+    }
+
+    #[test]
+    fn contract_event_primary_demotion_separate_for_union_and_update() {
+        use crate::domain::EventType;
+        let mut db = fresh();
+        seed_person(&mut db, "p1");
+        seed_union(&mut db, "u1");
+        let person_marriage =
+            person_event(&mut db, "p1", EventType::Marriage, None, true);
+        let union_first = db
+            .create_event(NewEvent {
+                id: None,
+                person_id: None,
+                union_id: Some("u1".to_string()),
+                event_type: EventType::Marriage,
+                date: None,
+                place_id: None,
+                description: None,
+                is_primary: true,
+            })
+            .unwrap();
+        assert!(is_primary_of(&db, &person_marriage.id));
+        assert!(is_primary_of(&db, &union_first.id));
+
+        let union_second = db
+            .create_event(NewEvent {
+                id: None,
+                person_id: None,
+                union_id: Some("u1".to_string()),
+                event_type: EventType::Marriage,
+                date: None,
+                place_id: None,
+                description: None,
+                is_primary: true,
+            })
+            .unwrap();
+        assert!(!is_primary_of(&db, &union_first.id));
+        assert!(is_primary_of(&db, &union_second.id));
+
+        let birth_first = person_event(&mut db, "p1", EventType::Birth, None, true);
+        let birth_second = person_event(&mut db, "p1", EventType::Birth, None, false);
+        let promoted = db
+            .update_event(Event {
+                is_primary: true,
+                ..birth_second.clone()
+            })
+            .unwrap();
+        assert!(promoted.is_primary);
+        assert!(!is_primary_of(&db, &birth_first.id));
+        assert!(is_primary_of(&db, &promoted.id));
+    }
+
+    #[test]
+    fn contract_event_update_validates_targets() {
+        use crate::domain::{DateQualifier, EventType};
+        let mut db = fresh();
+        seed_person(&mut db, "p1");
+        seed_union(&mut db, "u1");
+        db.create_place(NewPlace {
+            id: Some("pl".to_string()),
+            name: "Київ".to_string(),
+        })
+        .unwrap();
+        let created = person_event(&mut db, "p1", EventType::Birth, None, true);
+
+        assert_eq!(
+            err_code(db.update_event(Event {
+                id: "missing".to_string(),
+                ..created.clone()
+            })),
+            "event-not-found"
+        );
+        assert_eq!(
+            err_code(db.update_event(Event {
+                id: created.id.clone(),
+                person_id: None,
+                union_id: None,
+                event_type: EventType::Birth,
+                date: None,
+                place_id: None,
+                description: None,
+                is_primary: true,
+            })),
+            "event-target-required"
+        );
+        assert_eq!(
+            err_code(db.update_event(Event {
+                union_id: Some("u1".to_string()),
+                ..created.clone()
+            })),
+            "event-target-conflict"
+        );
+        assert_eq!(
+            err_code(db.update_event(Event {
+                person_id: Some("missing".to_string()),
+                ..created.clone()
+            })),
+            "person-not-found"
+        );
+        assert_eq!(
+            err_code(db.update_event(Event {
+                place_id: Some("missing".to_string()),
+                ..created.clone()
+            })),
+            "place-not-found"
+        );
+
+        let updated = db
+            .update_event(Event {
+                id: created.id.clone(),
+                person_id: None,
+                union_id: Some("u1".to_string()),
+                event_type: EventType::Marriage,
+                date: Some(GenealogyDate {
+                    qualifier: DateQualifier::About,
+                    value: "1875-06".to_string(),
+                    date_to: None,
+                }),
+                place_id: Some("pl".to_string()),
+                description: Some("вінчання".to_string()),
+                is_primary: true,
+            })
+            .unwrap();
+        assert_eq!(updated.person_id, None);
+        assert_eq!(db.get_event(&created.id).unwrap(), Some(updated.clone()));
+
+        let cleared = db
+            .update_event(Event {
+                place_id: None,
+                ..updated
+            })
+            .unwrap();
+        assert_eq!(cleared.place_id, None);
+        assert_eq!(
+            db.get_event(&created.id).unwrap().unwrap().place_id,
+            None
+        );
+    }
+
+    #[test]
+    fn contract_event_delete_and_list() {
+        use crate::domain::EventType;
+        let mut db = fresh();
+        seed_person(&mut db, "p1");
+        let birth = person_event(&mut db, "p1", EventType::Birth, None, true);
+        let death = person_event(&mut db, "p1", EventType::Death, None, true);
+        let mut ids: Vec<String> = db
+            .list_events()
+            .unwrap()
+            .into_iter()
+            .map(|event| event.id)
+            .collect();
+        ids.sort();
+        let mut expected = vec![birth.id.clone(), death.id.clone()];
+        expected.sort();
+        assert_eq!(ids, expected);
+
+        assert_eq!(err_code(db.delete_event("missing")), "event-not-found");
+        db.delete_event(&birth.id).unwrap();
+        assert_eq!(db.get_event(&birth.id).unwrap(), None);
+        let remaining: Vec<String> = db
+            .list_events()
+            .unwrap()
+            .into_iter()
+            .map(|event| event.id)
+            .collect();
+        assert_eq!(remaining, vec![death.id]);
+    }
+
+    #[test]
+    fn contract_place_delete_clears_event_place() {
+        use crate::domain::EventType;
+        let mut db = fresh();
+        seed_person(&mut db, "p1");
+        db.create_place(NewPlace {
+            id: Some("pl".to_string()),
+            name: "Київ".to_string(),
+        })
+        .unwrap();
+        let event = db
+            .create_event(NewEvent {
+                id: None,
+                person_id: Some("p1".to_string()),
+                union_id: None,
+                event_type: EventType::Birth,
+                date: None,
+                place_id: Some("pl".to_string()),
+                description: None,
+                is_primary: true,
+            })
+            .unwrap();
+
+        assert_eq!(err_code(db.delete_place("missing")), "place-not-found");
+        db.delete_place("pl").unwrap();
+        assert_eq!(db.get_place("pl").unwrap(), None);
+        let stored = db.get_event(&event.id).unwrap().unwrap();
+        assert_eq!(stored.place_id, None);
     }
 }
