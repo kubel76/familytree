@@ -8,7 +8,7 @@
 
 ## Етап 1: ядро
 - [x] Каркас React + TypeScript + Vite, Vitest
-- [ ] Типи `Person`, `Union`, `ParentLink`, `Event`, `Place`
+- [x] Типи `Person`, `Union`, `ParentLink`, `Event`, `Place`
 - [ ] Неповні дати: розбір, показ, сортування, тести
 - [ ] Заборона циклів у родоводі, тести
 - [ ] Попередження про підозрілі дати, тести
