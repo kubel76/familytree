@@ -1,4 +1,22 @@
 export const uk = {
   appTitle: 'Генеалогічне дерево',
-  coreReady: 'Ядро готове',
+  loading: 'Завантаження тестової родини…',
+  loadFailed: 'Не вдалося завантажити тестову родину',
+  tabsLabel: 'Прототипи дерева',
+  tabs: {
+    relatives: 'relatives-tree',
+    familyChart: 'family-chart',
+  },
+  focusLabel: 'Фокусна особа',
+  ancestors: 'Предки',
+  descendants: 'Нащадки',
+  decrease: 'Зменшити',
+  increase: 'Збільшити',
+  treeRegion: 'Дерево родини',
+  zoomIn: 'Збільшити масштаб',
+  zoomOut: 'Зменшити масштаб',
+  recenter: 'До фокуса',
+  notShownByLibrary: 'Бібліотека не показала осіб:',
+  familyChartPlaceholderTitle: 'Прототип на family-chart',
+  familyChartPlaceholderText: 'Буде додано на наступному кроці.',
 } as const
