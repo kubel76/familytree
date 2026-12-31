@@ -1,0 +1,248 @@
+import { formatGenealogyDate } from '../core/dates.ts'
+import type { Event, Id, ParentLink, Person, Union, UnionMember } from '../core/types.ts'
+import { uk } from '../i18n/uk.ts'
+import type { PersonSummary } from '../tree/card-summary.ts'
+
+interface PersonCardProps {
+  personId: Id
+  persons: readonly Person[]
+  unions: readonly Union[]
+  unionMembers: readonly UnionMember[]
+  parentLinks: readonly ParentLink[]
+  events: readonly Event[]
+  summaries: ReadonlyMap<Id, PersonSummary>
+  isCollapsed: boolean
+  onToggleCollapse: () => void
+  onFocusChange: (id: Id) => void
+}
+
+interface RelativeInfo {
+  id: Id
+  name: string
+  relationType?: string
+}
+
+interface UnionCardInfo {
+  id: Id
+  typeLabel: string
+  dateLabel?: string
+  partners: RelativeInfo[]
+}
+
+const SEX_LABELS: Record<Person['sex'], string> = {
+  male: 'чоловіча',
+  female: 'жіноча',
+  unknown: 'невідома',
+}
+
+const UNION_TYPE_LABELS: Record<Union['type'], string> = {
+  marriage: 'Шлюб',
+  partnership: 'Партнерство',
+  unknown: 'Союз',
+}
+
+export function PersonCard({
+  personId,
+  persons,
+  unions,
+  unionMembers,
+  parentLinks,
+  events,
+  summaries,
+  isCollapsed,
+  onToggleCollapse,
+  onFocusChange,
+}: PersonCardProps) {
+  const person = persons.find((p) => p.id === personId)
+  if (person === undefined) return null
+
+  const summary = summaries.get(personId)
+  const fullName = [person.lastName, person.firstName, person.middleName]
+    .filter((part) => part !== undefined && part.trim() !== '')
+    .join(' ')
+
+  const personEvents = events.filter((e) => e.personId === personId && e.isPrimary)
+  const birthEvent = personEvents.find((e) => e.type === 'birth')
+  const deathEvent = personEvents.find((e) => e.type === 'death')
+
+  const parents: RelativeInfo[] = parentLinks
+    .filter((link) => link.childId === personId)
+    .map((link) => {
+      const parent = persons.find((p) => p.id === link.parentId)
+      const name = summaries.get(link.parentId)?.name ?? (parent ? `${parent.lastName} ${parent.firstName}` : link.parentId)
+      const typeLabel =
+        link.type === 'biological'
+          ? 'біологічний'
+          : link.type === 'adoption'
+          ? 'усиновлення'
+          : undefined
+      return { id: link.parentId, name, relationType: typeLabel }
+    })
+
+  const children: RelativeInfo[] = parentLinks
+    .filter((link) => link.parentId === personId)
+    .map((link) => {
+      const child = persons.find((p) => p.id === link.childId)
+      const name = summaries.get(link.childId)?.name ?? (child ? `${child.lastName} ${child.firstName}` : link.childId)
+      return { id: link.childId, name }
+    })
+
+  const personUnionIds = new Set(
+    unionMembers.filter((m) => m.personId === personId).map((m) => m.unionId),
+  )
+
+  const personUnions: UnionCardInfo[] = unions
+    .filter((u) => personUnionIds.has(u.id))
+    .map((union) => {
+      const memberPersonIds = unionMembers
+        .filter((m) => m.unionId === union.id && m.personId !== personId)
+        .map((m) => m.personId)
+      const partners: RelativeInfo[] = memberPersonIds.map((pid) => {
+        const p = persons.find((item) => item.id === pid)
+        const name = summaries.get(pid)?.name ?? (p ? `${p.lastName} ${p.firstName}` : pid)
+        return { id: pid, name }
+      })
+      const unionEvent = events.find((e) => e.unionId === union.id && e.isPrimary && e.date !== undefined)
+      const dateLabel = unionEvent?.date !== undefined ? formatGenealogyDate(unionEvent.date) : undefined
+      return {
+        id: union.id,
+        typeLabel: UNION_TYPE_LABELS[union.type],
+        dateLabel,
+        partners,
+      }
+    })
+
+  return (
+    <aside className={`person-card ${isCollapsed ? 'person-card--collapsed' : ''}`} aria-label={uk.cardRegion}>
+      <div className="person-card__header">
+        <button
+          type="button"
+          className="person-card__toggle"
+          aria-label={isCollapsed ? uk.expandCard : uk.collapseCard}
+          onClick={onToggleCollapse}
+        >
+          {isCollapsed ? '◀' : '▶'}
+        </button>
+        {!isCollapsed && <h2 className="person-card__title">{uk.cardTitle}</h2>}
+      </div>
+
+      {!isCollapsed && (
+        <div className="person-card__content">
+          <div className="person-card__section">
+            <h3 className="person-card__name">{fullName !== '' ? fullName : person.id}</h3>
+            {person.birthLastName !== undefined && person.birthLastName.trim() !== '' && (
+              <p className="person-card__meta">
+                {uk.birthLastName}: {person.birthLastName}
+              </p>
+            )}
+            <p className="person-card__meta">
+              {uk.sex}: {SEX_LABELS[person.sex]}
+            </p>
+            {summary?.years !== '' && (
+              <p className="person-card__meta">
+                {uk.years}: {summary?.years}
+              </p>
+            )}
+            {birthEvent?.date !== undefined && (
+              <p className="person-card__meta">
+                {uk.birth}: {formatGenealogyDate(birthEvent.date)}
+              </p>
+            )}
+            {deathEvent?.date !== undefined && (
+              <p className="person-card__meta">
+                {uk.death}: {formatGenealogyDate(deathEvent.date)}
+              </p>
+            )}
+          </div>
+
+          {person.biography !== undefined && person.biography.trim() !== '' && (
+            <div className="person-card__section">
+              <h4 className="person-card__subtitle">{uk.biography}</h4>
+              <p className="person-card__bio">{person.biography}</p>
+            </div>
+          )}
+
+          <div className="person-card__section">
+            <h4 className="person-card__subtitle">{uk.parents}</h4>
+            {parents.length === 0 ? (
+              <p className="person-card__empty">{uk.noParents}</p>
+            ) : (
+              <ul className="person-card__list">
+                {parents.map((parent) => (
+                  <li key={parent.id} className="person-card__item">
+                    <button
+                      type="button"
+                      className="person-card__link"
+                      onClick={() => onFocusChange(parent.id)}
+                    >
+                      {parent.name}
+                    </button>
+                    {parent.relationType !== undefined && (
+                      <span className="person-card__tag"> ({parent.relationType})</span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <div className="person-card__section">
+            <h4 className="person-card__subtitle">{uk.unions}</h4>
+            {personUnions.length === 0 ? (
+              <p className="person-card__empty">{uk.noUnions}</p>
+            ) : (
+              <ul className="person-card__list">
+                {personUnions.map((union) => (
+                  <li key={union.id} className="person-card__item person-card__item--block">
+                    <div>
+                      <strong>{union.typeLabel}</strong>
+                      {union.dateLabel !== undefined && <span> ({union.dateLabel})</span>}
+                    </div>
+                    {union.partners.length > 0 && (
+                      <div className="person-card__sublist">
+                        <span>{uk.partner}: </span>
+                        {union.partners.map((partner, idx) => (
+                          <span key={partner.id}>
+                            {idx > 0 && ', '}
+                            <button
+                              type="button"
+                              className="person-card__link"
+                              onClick={() => onFocusChange(partner.id)}
+                            >
+                              {partner.name}
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <div className="person-card__section">
+            <h4 className="person-card__subtitle">{uk.children}</h4>
+            {children.length === 0 ? (
+              <p className="person-card__empty">{uk.noChildren}</p>
+            ) : (
+              <ul className="person-card__list">
+                {children.map((child) => (
+                  <li key={child.id} className="person-card__item">
+                    <button
+                      type="button"
+                      className="person-card__link"
+                      onClick={() => onFocusChange(child.id)}
+                    >
+                      {child.name}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      )}
+    </aside>
+  )
+}

@@ -12,6 +12,23 @@ export const uk = {
   treeRegion: 'Дерево родини',
   notShownByLibrary: 'Бібліотека не показала осіб:',
   makeFocus: 'зробити фокусною особою',
+  cardRegion: 'Картка особи',
+  cardTitle: 'Картка особи',
+  collapseCard: 'Згорнути картку',
+  expandCard: 'Розгорнути картку',
+  birthLastName: 'Прізвище при народженні',
+  sex: 'Стать',
+  years: 'Роки',
+  birth: 'Народження',
+  death: 'Смерть',
+  biography: 'Біографія',
+  parents: 'Батьки',
+  noParents: 'Немає записаних батьків',
+  unions: 'Союзи',
+  noUnions: 'Немає записаних союзів',
+  partner: 'Партнер',
+  children: 'Діти',
+  noChildren: 'Немає записаних дітей',
 } as const
 
 export const devUk = import.meta.env.DEV

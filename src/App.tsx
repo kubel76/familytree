@@ -7,6 +7,7 @@ import type { Repository } from './storage/repository.ts'
 import { summarizePersons, type PersonSummary } from './tree/card-summary.ts'
 import { FamilyChartView } from './tree/family-chart-view.tsx'
 import { selectVisibleFamily, type FamilySnapshot } from './tree/select-visible.ts'
+import { PersonCard } from './features/person-card.tsx'
 
 const MAX_DEPTH = 4
 const DEFAULT_FOCUS_PERSON_ID: Id = 'p13'
@@ -93,6 +94,7 @@ function App() {
   const [focusId, setFocusId] = useState<Id>('')
   const [ancestorsDepth, setAncestorsDepth] = useState(2)
   const [descendantsDepth, setDescendantsDepth] = useState(2)
+  const [isCardCollapsed, setIsCardCollapsed] = useState(false)
   const repositoryRef = useRef<Repository | null>(null)
 
   useEffect(() => {
@@ -245,6 +247,18 @@ function App() {
           events={loaded.events}
           focusId={focusId}
           summaries={summaries}
+          onFocusChange={setFocusId}
+        />
+        <PersonCard
+          personId={focusId}
+          persons={loaded.family.persons}
+          unions={loaded.family.unions}
+          unionMembers={loaded.family.unionMembers}
+          parentLinks={loaded.family.parentLinks}
+          events={loaded.events}
+          summaries={summaries}
+          isCollapsed={isCardCollapsed}
+          onToggleCollapse={() => setIsCardCollapsed(!isCardCollapsed)}
           onFocusChange={setFocusId}
         />
       </section>
