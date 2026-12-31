@@ -7,7 +7,7 @@
 - [x] Підключити приватний віддалений репозиторій на GitHub
 
 ## Етап 1: ядро
-- [ ] Каркас React + TypeScript + Vite, Vitest
+- [x] Каркас React + TypeScript + Vite, Vitest
 - [ ] Типи `Person`, `Union`, `ParentLink`, `Event`, `Place`
 - [ ] Неповні дати: розбір, показ, сортування, тести
 - [ ] Заборона циклів у родоводі, тести
