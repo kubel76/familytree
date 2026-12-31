@@ -4,13 +4,10 @@ import { uk } from './i18n/uk.ts'
 import { MemoryRepository } from './storage/memory-repository.ts'
 import { summarizePersons, type PersonSummary } from './tree/card-summary.ts'
 import { FamilyChartView } from './tree/family-chart-view.tsx'
-import { RelativesTreeView } from './tree/relatives-tree-view.tsx'
 import { FOCUS_PERSON_ID, seedSampleFamily } from './tree/sample-family.ts'
 import { selectVisibleFamily, type FamilySnapshot } from './tree/select-visible.ts'
 
 const MAX_DEPTH = 4
-
-type Tab = 'relatives' | 'familyChart'
 
 interface LoadedFamily {
   family: FamilySnapshot
@@ -55,7 +52,6 @@ function DepthStepper({ label, value, onChange }: DepthStepperProps) {
 function App() {
   const [loaded, setLoaded] = useState<LoadedFamily | null>(null)
   const [loadFailed, setLoadFailed] = useState(false)
-  const [tab, setTab] = useState<Tab>('relatives')
   const [focusId, setFocusId] = useState<Id>(FOCUS_PERSON_ID)
   const [ancestorsDepth, setAncestorsDepth] = useState(2)
   const [descendantsDepth, setDescendantsDepth] = useState(2)
@@ -166,44 +162,14 @@ function App() {
           onChange={setDescendantsDepth}
         />
       </section>
-      <nav className="tabs" role="tablist" aria-label={uk.tabsLabel}>
-        <button
-          type="button"
-          role="tab"
-          className={`tab${tab === 'relatives' ? ' tab--active' : ''}`}
-          aria-selected={tab === 'relatives'}
-          onClick={() => setTab('relatives')}
-        >
-          {uk.tabs.relatives}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          className={`tab${tab === 'familyChart' ? ' tab--active' : ''}`}
-          aria-selected={tab === 'familyChart'}
-          onClick={() => setTab('familyChart')}
-        >
-          {uk.tabs.familyChart}
-        </button>
-      </nav>
-      <section className="workspace" role="tabpanel">
-        {tab === 'relatives' ? (
-          <RelativesTreeView
-            visible={visible}
-            events={loaded.events}
-            focusId={focusId}
-            summaries={summaries}
-            onFocusChange={setFocusId}
-          />
-        ) : (
-          <FamilyChartView
-            visible={visible}
-            events={loaded.events}
-            focusId={focusId}
-            summaries={summaries}
-            onFocusChange={setFocusId}
-          />
-        )}
+      <section className="workspace">
+        <FamilyChartView
+          visible={visible}
+          events={loaded.events}
+          focusId={focusId}
+          summaries={summaries}
+          onFocusChange={setFocusId}
+        />
       </section>
     </main>
   )
