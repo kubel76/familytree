@@ -1,17 +1,24 @@
-import { useEffect, useMemo, useState } from 'react'
-import type { Event, Id } from './core/types.ts'
-import { uk } from './i18n/uk.ts'
-import { MemoryRepository } from './storage/memory-repository.ts'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { Event, Id, Person } from './core/types.ts'
+import { devUk, uk } from './i18n/uk.ts'
+import { createRepository } from './storage/create-repository.ts'
+import { isDomainError } from './storage/errors.ts'
+import type { Repository } from './storage/repository.ts'
 import { summarizePersons, type PersonSummary } from './tree/card-summary.ts'
 import { FamilyChartView } from './tree/family-chart-view.tsx'
-import { FOCUS_PERSON_ID, seedSampleFamily } from './tree/sample-family.ts'
 import { selectVisibleFamily, type FamilySnapshot } from './tree/select-visible.ts'
 
 const MAX_DEPTH = 4
+const DEFAULT_FOCUS_PERSON_ID: Id = 'p13'
 
 interface LoadedFamily {
   family: FamilySnapshot
   events: Event[]
+}
+
+interface LoadError {
+  title: string
+  detail: string
 }
 
 interface DepthStepperProps {
@@ -49,40 +56,63 @@ function DepthStepper({ label, value, onChange }: DepthStepperProps) {
   )
 }
 
+async function loadFamily(repository: Repository): Promise<LoadedFamily> {
+  const [persons, unions, parentLinks, events] = await Promise.all([
+    repository.listPersons(),
+    repository.listUnions(),
+    repository.listParentLinks(),
+    repository.listEvents(),
+  ])
+  const unionMembers = (
+    await Promise.all(unions.map((union) => repository.listUnionMembers(union.id)))
+  ).flat()
+  return { family: { persons, unions, unionMembers, parentLinks }, events }
+}
+
+function resolveFocus(persons: readonly Person[], preferred: Id): Id {
+  if (persons.some((person) => person.id === preferred)) return preferred
+  if (persons.some((person) => person.id === DEFAULT_FOCUS_PERSON_ID)) {
+    return DEFAULT_FOCUS_PERSON_ID
+  }
+  return persons[0]?.id ?? ''
+}
+
+function describeError(error: unknown, title: string): LoadError {
+  const fallbackTitle = title
+  if (isDomainError(error, 'database-open-failed')) {
+    return { title: uk.databaseOpenError, detail: error.message }
+  }
+  const detail = error instanceof Error ? error.message : String(error)
+  return { title: fallbackTitle, detail }
+}
+
 function App() {
   const [loaded, setLoaded] = useState<LoadedFamily | null>(null)
-  const [loadFailed, setLoadFailed] = useState(false)
-  const [focusId, setFocusId] = useState<Id>(FOCUS_PERSON_ID)
+  const [loadError, setLoadError] = useState<LoadError | null>(null)
+  const [seeding, setSeeding] = useState(false)
+  const [focusId, setFocusId] = useState<Id>('')
   const [ancestorsDepth, setAncestorsDepth] = useState(2)
   const [descendantsDepth, setDescendantsDepth] = useState(2)
+  const repositoryRef = useRef<Repository | null>(null)
 
   useEffect(() => {
     let cancelled = false
-    const repository = new MemoryRepository()
-    const load = async () => {
+    const init = async () => {
       try {
-        await seedSampleFamily(repository)
-        const [persons, unions, parentLinks, events] = await Promise.all([
-          repository.listPersons(),
-          repository.listUnions(),
-          repository.listParentLinks(),
-          repository.listEvents(),
-        ])
-        const unionMembers = (
-          await Promise.all(unions.map((union) => repository.listUnionMembers(union.id)))
-        ).flat()
-        if (!cancelled) {
-          setLoaded({
-            family: { persons, unions, unionMembers, parentLinks },
-            events,
-          })
-        }
+        const repository = await createRepository()
+        if (cancelled) return
+        repositoryRef.current = repository
+        const next = await loadFamily(repository)
+        if (cancelled) return
+        setLoaded(next)
+        setFocusId((current) => resolveFocus(next.family.persons, current))
       } catch (error) {
         console.error(error)
-        if (!cancelled) setLoadFailed(true)
+        if (cancelled) return
+        setLoadError(describeError(error, uk.loadFailed))
       }
     }
-    void load()
+    void init()
     return () => {
       cancelled = true
     }
@@ -96,12 +126,14 @@ function App() {
     [loaded],
   )
 
+  const focusExists =
+    loaded !== null && loaded.family.persons.some((person) => person.id === focusId)
   const visible = useMemo(
     () =>
-      loaded === null
+      loaded === null || !focusExists
         ? null
         : selectVisibleFamily(loaded.family, focusId, ancestorsDepth, descendantsDepth),
-    [loaded, focusId, ancestorsDepth, descendantsDepth],
+    [loaded, focusExists, focusId, ancestorsDepth, descendantsDepth],
   )
 
   const focusOptions = useMemo(() => {
@@ -119,15 +151,60 @@ function App() {
       .sort((a, b) => a.label.localeCompare(b.label, 'uk'))
   }, [loaded, summaries])
 
-  if (loadFailed) {
+  const handleSeed = async () => {
+    const repository = repositoryRef.current
+    if (repository === null || seeding) return
+    setSeeding(true)
+    try {
+      const { seedSampleFamily } = await import('./tree/sample-family.ts')
+      await seedSampleFamily(repository)
+      const next = await loadFamily(repository)
+      setLoaded(next)
+      setFocusId(resolveFocus(next.family.persons, DEFAULT_FOCUS_PERSON_ID))
+    } catch (error) {
+      console.error(error)
+      setLoadError(describeError(error, devUk?.seedFailed ?? uk.loadFailed))
+    } finally {
+      setSeeding(false)
+    }
+  }
+
+  if (loadError !== null) {
     return (
       <main className="app app--message">
-        <p className="message">{uk.loadFailed}</p>
+        <p className="message message--error">{loadError.title}</p>
+        {loadError.detail !== '' && <p className="message message--detail">{loadError.detail}</p>}
       </main>
     )
   }
 
-  if (loaded === null || visible === null) {
+  if (loaded === null) {
+    return (
+      <main className="app app--message">
+        <p className="message">{uk.loading}</p>
+      </main>
+    )
+  }
+
+  if (loaded.family.persons.length === 0) {
+    return (
+      <main className="app app--message">
+        <p className="message">{uk.emptyFamily}</p>
+        {import.meta.env.DEV && devUk !== null && (
+          <button
+            type="button"
+            className="dev-button"
+            onClick={() => void handleSeed()}
+            disabled={seeding}
+          >
+            {devUk.seedSampleFamily}
+          </button>
+        )}
+      </main>
+    )
+  }
+
+  if (visible === null) {
     return (
       <main className="app app--message">
         <p className="message">{uk.loading}</p>
