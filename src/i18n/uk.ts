@@ -42,6 +42,22 @@ export const uk = {
   save: 'Зберегти',
   editPerson: 'Редагувати',
   invalidDate: 'Некоректна дата (напр. 2020 або 1950-05-12)',
+  addFather: 'Додати батька',
+  addMother: 'Додати матір',
+  addChild: 'Додати дитину',
+  removeLink: 'Видалити зв’язок',
+  createNewPerson: 'Створити нову особу',
+  selectExistingPerson: 'Обрати наявну особу',
+  similarPersons: 'Схожі особи в базі',
+  choosePerson: '— Оберіть особу —',
+  linkType: 'Тип спорідненості',
+  biological: 'біологічне',
+  adoption: 'усиновлення',
+  linkTypeUnknown: 'невідомо',
+  union: 'Союз',
+  noUnion: 'Без прив’язки до союзу',
+  cycleDetected: 'Неможливо додати зв’язок: виникне цикл у родоводі',
+  parentLinkExists: 'Такий зв’язок уже існує',
 } as const
 
 export const devUk = import.meta.env.DEV

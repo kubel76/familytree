@@ -16,6 +16,9 @@ interface PersonCardProps {
   onFocusChange: (id: Id) => void
   onOpenCreateModal: () => void
   onOpenEditModal: () => void
+  onAddParent: () => void
+  onAddChild: () => void
+  onRemoveParentLink: (parentId: Id, childId: Id) => void
 }
 
 interface RelativeInfo {
@@ -56,6 +59,9 @@ export function PersonCard({
   onFocusChange,
   onOpenCreateModal,
   onOpenEditModal,
+  onAddParent,
+  onAddChild,
+  onRemoveParentLink,
 }: PersonCardProps) {
   const person = persons.find((p) => p.id === personId)
   if (person === undefined) return null
@@ -187,23 +193,43 @@ export function PersonCard({
           )}
 
           <div className="person-card__section">
-            <h4 className="person-card__subtitle">{uk.parents}</h4>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
+              <h4 className="person-card__subtitle" style={{ margin: 0 }}>{uk.parents}</h4>
+              <button
+                type="button"
+                className="button button--secondary person-card__add-btn"
+                onClick={onAddParent}
+              >
+                + {uk.addFather} / {uk.addMother}
+              </button>
+            </div>
             {parents.length === 0 ? (
               <p className="person-card__empty">{uk.noParents}</p>
             ) : (
               <ul className="person-card__list">
                 {parents.map((parent) => (
-                  <li key={parent.id} className="person-card__item">
+                  <li key={parent.id} className="person-card__item" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <div>
+                      <button
+                        type="button"
+                        className="person-card__link"
+                        onClick={() => onFocusChange(parent.id)}
+                      >
+                        {parent.name}
+                      </button>
+                      {parent.relationType !== undefined && (
+                        <span className="person-card__tag"> ({parent.relationType})</span>
+                      )}
+                    </div>
                     <button
                       type="button"
                       className="person-card__link"
-                      onClick={() => onFocusChange(parent.id)}
+                      style={{ color: '#b91c1c', fontSize: '12px' }}
+                      title={uk.removeLink}
+                      onClick={() => onRemoveParentLink(parent.id, personId)}
                     >
-                      {parent.name}
+                      ✕
                     </button>
-                    {parent.relationType !== undefined && (
-                      <span className="person-card__tag"> ({parent.relationType})</span>
-                    )}
                   </li>
                 ))}
               </ul>
@@ -246,19 +272,39 @@ export function PersonCard({
           </div>
 
           <div className="person-card__section">
-            <h4 className="person-card__subtitle">{uk.children}</h4>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
+              <h4 className="person-card__subtitle" style={{ margin: 0 }}>{uk.children}</h4>
+              <button
+                type="button"
+                className="button button--secondary person-card__add-btn"
+                onClick={onAddChild}
+              >
+                + {uk.addChild}
+              </button>
+            </div>
             {children.length === 0 ? (
               <p className="person-card__empty">{uk.noChildren}</p>
             ) : (
               <ul className="person-card__list">
                 {children.map((child) => (
-                  <li key={child.id} className="person-card__item">
+                  <li key={child.id} className="person-card__item" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <div>
+                      <button
+                        type="button"
+                        className="person-card__link"
+                        onClick={() => onFocusChange(child.id)}
+                      >
+                        {child.name}
+                      </button>
+                    </div>
                     <button
                       type="button"
                       className="person-card__link"
-                      onClick={() => onFocusChange(child.id)}
+                      style={{ color: '#b91c1c', fontSize: '12px' }}
+                      title={uk.removeLink}
+                      onClick={() => onRemoveParentLink(personId, child.id)}
                     >
-                      {child.name}
+                      ✕
                     </button>
                   </li>
                 ))}

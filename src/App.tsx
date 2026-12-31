@@ -9,7 +9,8 @@ import { FamilyChartView } from './tree/family-chart-view.tsx'
 import { selectVisibleFamily, type FamilySnapshot } from './tree/select-visible.ts'
 import { PersonCard } from './features/person-card.tsx'
 import { PersonForm } from './features/person-form.tsx'
-import type { NewPerson } from './core/types.ts'
+import { AddRelationModal } from './features/add-relation-modal.tsx'
+import type { NewPerson, ParentLinkType } from './core/types.ts'
 import type { GenealogyDate } from './core/dates.ts'
 
 const MAX_DEPTH = 4
@@ -100,6 +101,7 @@ function App() {
   const [isCardCollapsed, setIsCardCollapsed] = useState(false)
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false)
   const [isEditModalOpen, setIsEditModalOpen] = useState(false)
+  const [relationModalType, setRelationModalType] = useState<'parent' | 'child' | null>(null)
   const repositoryRef = useRef<Repository | null>(null)
 
   useEffect(() => {
@@ -262,6 +264,54 @@ function App() {
     setIsEditModalOpen(false)
   }
 
+  const handleAddRelation = async (
+    target: { type: 'new'; person: { firstName: string; lastName: string; sex: Person['sex'] } } | { type: 'existing'; personId: string },
+    linkType: ParentLinkType,
+    unionId?: string,
+  ) => {
+    const repository = repositoryRef.current
+    if (repository === null || relationModalType === null) return
+
+    let relatedId: string
+    if (target.type === 'existing') {
+      relatedId = target.personId
+    } else {
+      const created = await repository.createPerson({
+        firstName: target.person.firstName,
+        lastName: target.person.lastName,
+        sex: target.person.sex,
+      })
+      relatedId = created.id
+    }
+
+    if (relationModalType === 'parent') {
+      await repository.addParentLink({
+        parentId: relatedId,
+        childId: focusId,
+        type: linkType,
+        ...(unionId !== undefined && unionId !== '' ? { unionId } : {}),
+      })
+    } else {
+      await repository.addParentLink({
+        parentId: focusId,
+        childId: relatedId,
+        type: linkType,
+      })
+    }
+
+    const next = await loadFamily(repository)
+    setLoaded(next)
+    setRelationModalType(null)
+  }
+
+  const handleRemoveParentLink = async (parentId: Id, childId: Id) => {
+    const repository = repositoryRef.current
+    if (repository === null) return
+    await repository.removeParentLink(parentId, childId)
+    const next = await loadFamily(repository)
+    setLoaded(next)
+  }
+
   const currentFocusPerson = loaded?.family.persons.find((p) => p.id === focusId)
   const currentFocusEvents = loaded?.events.filter((e) => e.personId === focusId && e.isPrimary) ?? []
   const currentFocusBirth = currentFocusEvents.find((e) => e.type === 'birth')?.date
@@ -383,6 +433,9 @@ function App() {
           onFocusChange={setFocusId}
           onOpenCreateModal={() => setIsCreateModalOpen(true)}
           onOpenEditModal={() => setIsEditModalOpen(true)}
+          onAddParent={() => setRelationModalType('parent')}
+          onAddChild={() => setRelationModalType('child')}
+          onRemoveParentLink={(pId, cId) => void handleRemoveParentLink(pId, cId)}
         />
       </section>
       {isCreateModalOpen && (
@@ -412,6 +465,24 @@ function App() {
             onCancel={() => setIsEditModalOpen(false)}
           />
         </div>
+      )}
+      {relationModalType !== null && (
+        <AddRelationModal
+          title={relationModalType === 'parent' ? `${uk.addFather} / ${uk.addMother}` : uk.addChild}
+          persons={loaded.family.persons.filter((p) => p.id !== focusId)}
+          unions={
+            relationModalType === 'parent'
+              ? loaded.family.unions.filter((u) =>
+                  loaded.family.unionMembers.some(
+                    (m) => m.unionId === u.id && m.personId === focusId,
+                  ),
+                )
+              : undefined
+          }
+          allowUnionSelect={relationModalType === 'parent'}
+          onSave={handleAddRelation}
+          onCancel={() => setRelationModalType(null)}
+        />
       )}
     </main>
   )
