@@ -1,6 +1,8 @@
 import { useState } from 'react'
+import type { GenealogyDate } from '../core/dates.ts'
 import type { NewPerson, Sex } from '../core/types.ts'
 import { uk } from '../i18n/uk.ts'
+import { DateField } from './date-field.tsx'
 
 interface PersonFormProps {
   initialValues?: {
@@ -10,9 +12,11 @@ interface PersonFormProps {
     birthLastName?: string
     sex?: Sex
     biography?: string
+    birthDate?: GenealogyDate
+    deathDate?: GenealogyDate
   }
   submitLabel: string
-  onSave: (input: NewPerson) => Promise<void>
+  onSave: (input: NewPerson, birthDate?: GenealogyDate, deathDate?: GenealogyDate) => Promise<void>
   onCancel: () => void
 }
 
@@ -28,6 +32,8 @@ export function PersonForm({
   const [birthLastName, setBirthLastName] = useState(initialValues?.birthLastName ?? '')
   const [sex, setSex] = useState<Sex>(initialValues?.sex ?? 'unknown')
   const [biography, setBiography] = useState(initialValues?.biography ?? '')
+  const [birthDate, setBirthDate] = useState<GenealogyDate | undefined>(initialValues?.birthDate)
+  const [deathDate, setDeathDate] = useState<GenealogyDate | undefined>(initialValues?.deathDate)
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
 
@@ -40,14 +46,18 @@ export function PersonForm({
     setError(null)
     setSubmitting(true)
     try {
-      await onSave({
-        lastName: lastName.trim(),
-        firstName: firstName.trim(),
-        middleName: middleName.trim() !== '' ? middleName.trim() : undefined,
-        birthLastName: birthLastName.trim() !== '' ? birthLastName.trim() : undefined,
-        sex,
-        biography: biography.trim() !== '' ? biography.trim() : undefined,
-      })
+      await onSave(
+        {
+          lastName: lastName.trim(),
+          firstName: firstName.trim(),
+          middleName: middleName.trim() !== '' ? middleName.trim() : undefined,
+          birthLastName: birthLastName.trim() !== '' ? birthLastName.trim() : undefined,
+          sex,
+          biography: biography.trim() !== '' ? biography.trim() : undefined,
+        },
+        birthDate,
+        deathDate,
+      )
     } catch (err: unknown) {
       const code = err instanceof Error && 'code' in err ? (err as { code: string }).code : ''
       if (code === 'person-name-required') {
@@ -112,6 +122,8 @@ export function PersonForm({
           <option value="unknown">{uk.sexUnknown}</option>
         </select>
       </label>
+      <DateField label={uk.birth} value={birthDate} onChange={setBirthDate} />
+      <DateField label={uk.death} value={deathDate} onChange={setDeathDate} />
       <label className="control">
         <span className="control__label">{uk.biography}</span>
         <textarea
@@ -132,3 +144,4 @@ export function PersonForm({
     </form>
   )
 }
+

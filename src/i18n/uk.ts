@@ -40,6 +40,8 @@ export const uk = {
   personNameRequired: 'Потрібно вказати хоча б ім’я або прізвище',
   cancel: 'Скасувати',
   save: 'Зберегти',
+  editPerson: 'Редагувати',
+  invalidDate: 'Некоректна дата (напр. 2020 або 1950-05-12)',
 } as const
 
 export const devUk = import.meta.env.DEV

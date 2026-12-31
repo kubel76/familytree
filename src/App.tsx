@@ -10,6 +10,7 @@ import { selectVisibleFamily, type FamilySnapshot } from './tree/select-visible.
 import { PersonCard } from './features/person-card.tsx'
 import { PersonForm } from './features/person-form.tsx'
 import type { NewPerson } from './core/types.ts'
+import type { GenealogyDate } from './core/dates.ts'
 
 const MAX_DEPTH = 4
 const DEFAULT_FOCUS_PERSON_ID: Id = 'p13'
@@ -98,6 +99,7 @@ function App() {
   const [descendantsDepth, setDescendantsDepth] = useState(2)
   const [isCardCollapsed, setIsCardCollapsed] = useState(false)
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false)
+  const [isEditModalOpen, setIsEditModalOpen] = useState(false)
   const repositoryRef = useRef<Repository | null>(null)
 
   useEffect(() => {
@@ -174,15 +176,96 @@ function App() {
     }
   }
 
-  const handleCreatePerson = async (input: NewPerson) => {
+  const handleCreatePerson = async (
+    input: NewPerson,
+    birthDate?: GenealogyDate,
+    deathDate?: GenealogyDate,
+  ) => {
     const repository = repositoryRef.current
     if (repository === null) return
     const created = await repository.createPerson(input)
+    if (birthDate !== undefined) {
+      await repository.createEvent({
+        personId: created.id,
+        type: 'birth',
+        date: birthDate,
+        isPrimary: true,
+      })
+    }
+    if (deathDate !== undefined) {
+      await repository.createEvent({
+        personId: created.id,
+        type: 'death',
+        date: deathDate,
+        isPrimary: true,
+      })
+    }
     const next = await loadFamily(repository)
     setLoaded(next)
     setFocusId(created.id)
     setIsCreateModalOpen(false)
   }
+
+  const handleUpdatePerson = async (
+    input: NewPerson,
+    birthDate?: GenealogyDate,
+    deathDate?: GenealogyDate,
+  ) => {
+    const repository = repositoryRef.current
+    if (repository === null) return
+    const updated = await repository.updatePerson({
+      id: focusId,
+      lastName: input.lastName,
+      firstName: input.firstName,
+      ...(input.middleName !== undefined ? { middleName: input.middleName } : {}),
+      ...(input.birthLastName !== undefined ? { birthLastName: input.birthLastName } : {}),
+      sex: input.sex,
+      ...(input.biography !== undefined ? { biography: input.biography } : {}),
+    })
+
+    const existingEvents = loaded?.events.filter((e) => e.personId === focusId && e.isPrimary) ?? []
+    const existingBirth = existingEvents.find((e) => e.type === 'birth')
+    const existingDeath = existingEvents.find((e) => e.type === 'death')
+
+    if (birthDate !== undefined) {
+      if (existingBirth !== undefined) {
+        await repository.updateEvent({ ...existingBirth, date: birthDate })
+      } else {
+        await repository.createEvent({
+          personId: updated.id,
+          type: 'birth',
+          date: birthDate,
+          isPrimary: true,
+        })
+      }
+    } else if (existingBirth !== undefined) {
+      await repository.deleteEvent(existingBirth.id)
+    }
+
+    if (deathDate !== undefined) {
+      if (existingDeath !== undefined) {
+        await repository.updateEvent({ ...existingDeath, date: deathDate })
+      } else {
+        await repository.createEvent({
+          personId: updated.id,
+          type: 'death',
+          date: deathDate,
+          isPrimary: true,
+        })
+      }
+    } else if (existingDeath !== undefined) {
+      await repository.deleteEvent(existingDeath.id)
+    }
+
+    const next = await loadFamily(repository)
+    setLoaded(next)
+    setIsEditModalOpen(false)
+  }
+
+  const currentFocusPerson = loaded?.family.persons.find((p) => p.id === focusId)
+  const currentFocusEvents = loaded?.events.filter((e) => e.personId === focusId && e.isPrimary) ?? []
+  const currentFocusBirth = currentFocusEvents.find((e) => e.type === 'birth')?.date
+  const currentFocusDeath = currentFocusEvents.find((e) => e.type === 'death')?.date
 
   if (loadError !== null) {
     return (
@@ -299,6 +382,7 @@ function App() {
           onToggleCollapse={() => setIsCardCollapsed(!isCardCollapsed)}
           onFocusChange={setFocusId}
           onOpenCreateModal={() => setIsCreateModalOpen(true)}
+          onOpenEditModal={() => setIsEditModalOpen(true)}
         />
       </section>
       {isCreateModalOpen && (
@@ -307,6 +391,25 @@ function App() {
             submitLabel={uk.addPerson}
             onSave={handleCreatePerson}
             onCancel={() => setIsCreateModalOpen(false)}
+          />
+        </div>
+      )}
+      {isEditModalOpen && currentFocusPerson !== undefined && (
+        <div className="modal-backdrop">
+          <PersonForm
+            initialValues={{
+              lastName: currentFocusPerson.lastName,
+              firstName: currentFocusPerson.firstName,
+              ...(currentFocusPerson.middleName !== undefined ? { middleName: currentFocusPerson.middleName } : {}),
+              ...(currentFocusPerson.birthLastName !== undefined ? { birthLastName: currentFocusPerson.birthLastName } : {}),
+              sex: currentFocusPerson.sex,
+              ...(currentFocusPerson.biography !== undefined ? { biography: currentFocusPerson.biography } : {}),
+              ...(currentFocusBirth !== undefined ? { birthDate: currentFocusBirth } : {}),
+              ...(currentFocusDeath !== undefined ? { deathDate: currentFocusDeath } : {}),
+            }}
+            submitLabel={uk.save}
+            onSave={handleUpdatePerson}
+            onCancel={() => setIsEditModalOpen(false)}
           />
         </div>
       )}
