@@ -570,6 +570,98 @@ impl Database {
         }
         Ok(members)
     }
+
+    fn parent_link_exists(conn: &Connection, parent_id: &str, child_id: &str) -> Result<bool> {
+        let count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM parent_links WHERE parent_id = ?1 AND child_id = ?2",
+            rusqlite::params![parent_id, child_id],
+            |row| row.get(0),
+        )?;
+        Ok(count > 0)
+    }
+
+    fn load_link_pairs(conn: &Connection) -> Result<Vec<(Id, Id)>> {
+        let mut stmt = conn.prepare("SELECT parent_id, child_id FROM parent_links")?;
+        let mut rows = stmt.query([])?;
+        let mut pairs = Vec::new();
+        while let Some(row) = rows.next()? {
+            pairs.push((row.get::<_, Id>(0)?, row.get::<_, Id>(1)?));
+        }
+        Ok(pairs)
+    }
+
+    fn row_to_parent_link(row: &rusqlite::Row<'_>) -> Result<ParentLink> {
+        let raw: String = row.get("type")?;
+        let link_type = crate::domain::ParentLinkType::from_db_str(&raw)
+            .ok_or_else(|| DatabaseError::InvalidStoredValue(raw.clone()))?;
+        Ok(ParentLink {
+            parent_id: row.get("parent_id")?,
+            child_id: row.get("child_id")?,
+            link_type,
+            union_id: row.get("union_id")?,
+        })
+    }
+
+    pub fn add_parent_link(&mut self, link: ParentLink) -> Result<ParentLink> {
+        let tx = self.conn.transaction()?;
+        if !Self::person_exists(&tx, &link.parent_id)? {
+            return Err(DatabaseError::domain("person-not-found"));
+        }
+        if !Self::person_exists(&tx, &link.child_id)? {
+            return Err(DatabaseError::domain("person-not-found"));
+        }
+        if Self::parent_link_exists(&tx, &link.parent_id, &link.child_id)? {
+            return Err(DatabaseError::domain("parent-link-exists"));
+        }
+        let pairs = Self::load_link_pairs(&tx)?;
+        if crate::domain::would_create_cycle(&link.parent_id, &link.child_id, &pairs) {
+            return Err(DatabaseError::domain("cycle-detected"));
+        }
+        if let Some(union_id) = &link.union_id {
+            if !Self::union_exists(&tx, union_id)? {
+                return Err(DatabaseError::domain("union-not-found"));
+            }
+            if !Self::union_member_exists(&tx, union_id, &link.parent_id)? {
+                return Err(DatabaseError::domain("parent-not-in-union"));
+            }
+        }
+        tx.execute(
+            "INSERT INTO parent_links (parent_id, child_id, type, union_id) VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![
+                link.parent_id,
+                link.child_id,
+                link.link_type.as_str(),
+                link.union_id
+            ],
+        )?;
+        tx.commit()?;
+        Ok(link)
+    }
+
+    pub fn remove_parent_link(&mut self, parent_id: &str, child_id: &str) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        if !Self::parent_link_exists(&tx, parent_id, child_id)? {
+            return Err(DatabaseError::domain("parent-link-not-found"));
+        }
+        tx.execute(
+            "DELETE FROM parent_links WHERE parent_id = ?1 AND child_id = ?2",
+            rusqlite::params![parent_id, child_id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn list_parent_links(&self) -> Result<Vec<ParentLink>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT parent_id, child_id, type, union_id FROM parent_links ORDER BY rowid",
+        )?;
+        let mut rows = stmt.query([])?;
+        let mut links = Vec::new();
+        while let Some(row) = rows.next()? {
+            links.push(Self::row_to_parent_link(row)?);
+        }
+        Ok(links)
+    }
 }
 
 #[cfg(test)]
@@ -1117,6 +1209,161 @@ mod tests {
         assert_eq!(
             err_code(db.list_union_members(&union.id)),
             "union-not-found"
+        );
+    }
+
+    fn link(parent: &str, child: &str, link_type: crate::domain::ParentLinkType) -> ParentLink {
+        ParentLink {
+            parent_id: parent.to_string(),
+            child_id: child.to_string(),
+            link_type,
+            union_id: None,
+        }
+    }
+
+    fn sorted_link_keys(db: &Database) -> Vec<String> {
+        let mut keys: Vec<String> = db
+            .list_parent_links()
+            .unwrap()
+            .into_iter()
+            .map(|link| format!("{}>{}", link.parent_id, link.child_id))
+            .collect();
+        keys.sort();
+        keys
+    }
+
+    #[test]
+    fn contract_parent_link_all_types_crud() {
+        use crate::domain::ParentLinkType;
+        let mut db = fresh();
+        seed_person(&mut db, "parent");
+        seed_person(&mut db, "c1");
+        seed_person(&mut db, "c2");
+        seed_person(&mut db, "c3");
+
+        let l1 = db.add_parent_link(link("parent", "c1", ParentLinkType::Biological)).unwrap();
+        assert_eq!(l1, link("parent", "c1", ParentLinkType::Biological));
+        let l2 = db.add_parent_link(link("parent", "c2", ParentLinkType::Adoption)).unwrap();
+        assert_eq!(l2.link_type, ParentLinkType::Adoption);
+        let l3 = db.add_parent_link(link("parent", "c3", ParentLinkType::Unknown)).unwrap();
+        assert_eq!(l3.link_type, ParentLinkType::Unknown);
+
+        assert_eq!(
+            sorted_link_keys(&db),
+            vec!["parent>c1", "parent>c2", "parent>c3"]
+        );
+        let mut types: Vec<&'static str> = db
+            .list_parent_links()
+            .unwrap()
+            .iter()
+            .map(|link| link.link_type.as_str())
+            .collect();
+        types.sort();
+        assert_eq!(types, vec!["adoption", "biological", "unknown"]);
+
+        assert_eq!(
+            err_code(db.remove_parent_link("parent", "c1x")),
+            "parent-link-not-found"
+        );
+        db.remove_parent_link("parent", "c1").unwrap();
+        assert_eq!(sorted_link_keys(&db), vec!["parent>c2", "parent>c3"]);
+        db.remove_parent_link("parent", "c2").unwrap();
+        db.remove_parent_link("parent", "c3").unwrap();
+        assert!(db.list_parent_links().unwrap().is_empty());
+        assert_eq!(
+            err_code(db.remove_parent_link("missing", "x")),
+            "parent-link-not-found"
+        );
+    }
+
+    #[test]
+    fn contract_parent_link_requires_existing_people() {
+        use crate::domain::ParentLinkType;
+        let mut db = fresh();
+        seed_person(&mut db, "a");
+        assert_eq!(
+            err_code(db.add_parent_link(link("missing", "a", ParentLinkType::Biological))),
+            "person-not-found"
+        );
+        assert_eq!(
+            err_code(db.add_parent_link(link("a", "missing", ParentLinkType::Biological))),
+            "person-not-found"
+        );
+    }
+
+    #[test]
+    fn contract_parent_link_duplicate_rejected() {
+        use crate::domain::ParentLinkType;
+        let mut db = fresh();
+        seed_person(&mut db, "a");
+        seed_person(&mut db, "b");
+        db.add_parent_link(link("a", "b", ParentLinkType::Biological)).unwrap();
+        assert_eq!(
+            err_code(db.add_parent_link(link("a", "b", ParentLinkType::Adoption))),
+            "parent-link-exists"
+        );
+        assert_eq!(db.list_parent_links().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn contract_parent_link_cycles_forbidden() {
+        use crate::domain::ParentLinkType;
+        let mut db = fresh();
+        seed_person(&mut db, "a");
+        seed_person(&mut db, "b");
+        seed_person(&mut db, "c");
+        assert_eq!(
+            err_code(db.add_parent_link(link("a", "a", ParentLinkType::Biological))),
+            "cycle-detected"
+        );
+        db.add_parent_link(link("a", "b", ParentLinkType::Biological)).unwrap();
+        assert_eq!(
+            err_code(db.add_parent_link(link("b", "a", ParentLinkType::Biological))),
+            "cycle-detected"
+        );
+        db.add_parent_link(link("b", "c", ParentLinkType::Adoption)).unwrap();
+        assert_eq!(
+            err_code(db.add_parent_link(link("c", "a", ParentLinkType::Unknown))),
+            "cycle-detected"
+        );
+        assert_eq!(sorted_link_keys(&db), vec!["a>b", "b>c"]);
+    }
+
+    #[test]
+    fn contract_parent_link_union_membership_validated() {
+        use crate::domain::ParentLinkType;
+        let mut db = fresh();
+        seed_person(&mut db, "parent");
+        seed_person(&mut db, "other");
+        seed_person(&mut db, "child");
+        seed_union(&mut db, "u1");
+
+        let with_union = |union_id: &str| ParentLink {
+            parent_id: "parent".to_string(),
+            child_id: "child".to_string(),
+            link_type: ParentLinkType::Biological,
+            union_id: Some(union_id.to_string()),
+        };
+        assert_eq!(
+            err_code(db.add_parent_link(with_union("missing"))),
+            "union-not-found"
+        );
+        assert_eq!(
+            err_code(db.add_parent_link(with_union("u1"))),
+            "parent-not-in-union"
+        );
+        db.add_union_member("u1", "other").unwrap();
+        assert_eq!(
+            err_code(db.add_parent_link(with_union("u1"))),
+            "parent-not-in-union"
+        );
+
+        db.add_union_member("u1", "parent").unwrap();
+        let added = db.add_parent_link(with_union("u1")).unwrap();
+        assert_eq!(added.union_id.as_deref(), Some("u1"));
+        assert_eq!(
+            db.list_parent_links().unwrap()[0].union_id.as_deref(),
+            Some("u1")
         );
     }
 }
