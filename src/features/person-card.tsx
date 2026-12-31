@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useState, useMemo } from 'react'
 import { formatGenealogyDate, type GenealogyDate } from '../core/dates.ts'
+import { findDateWarnings } from '../core/warnings.ts'
 import type { Event, Id, ParentLink, Person, Union, UnionMember } from '../core/types.ts'
 import { uk } from '../i18n/uk.ts'
 import type { PersonSummary } from '../tree/card-summary.ts'
@@ -78,6 +79,13 @@ export function PersonCard({
   const [unionDateVal, setUnionDateVal] = useState<GenealogyDate | undefined>(undefined)
 
   const person = persons.find((p) => p.id === personId)
+  const allWarnings = useMemo(
+    () => findDateWarnings({ persons, events, parentLinks }),
+    [persons, events, parentLinks],
+  )
+  const personWarnings = allWarnings.filter(
+    (w: { personId: Id; parentId?: Id }) => w.personId === personId || w.parentId === personId,
+  )
   if (person === undefined) return null
 
   const summary = summaries.get(personId)
@@ -150,7 +158,25 @@ export function PersonCard({
         </button>
         {!isCollapsed && (
           <div className="person-card__header-main">
-            <h2 className="person-card__title">{uk.cardTitle}</h2>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <h2 className="person-card__title">{uk.cardTitle}</h2>
+              {personWarnings.length > 0 && (
+                <span
+                  style={{
+                    background: '#fef2f2',
+                    color: '#b91c1c',
+                    border: '1px solid #f87171',
+                    borderRadius: '9999px',
+                    padding: '1px 8px',
+                    fontSize: '12px',
+                    fontWeight: 700,
+                  }}
+                  title={`${personWarnings.length} попереджень`}
+                >
+                  ⚠️ {personWarnings.length}
+                </span>
+              )}
+            </div>
             <div className="person-card__actions">
               <button
                 type="button"
@@ -204,6 +230,24 @@ export function PersonCard({
             <div className="person-card__section">
               <h4 className="person-card__subtitle">{uk.biography}</h4>
               <p className="person-card__bio">{person.biography}</p>
+            </div>
+          )}
+
+          {personWarnings.length > 0 && (
+            <div className="person-card__section" style={{ background: '#fef2f2', border: '1px solid #f87171', borderRadius: '8px', padding: '10px' }}>
+              <h4 className="person-card__subtitle" style={{ color: '#b91c1c', marginBottom: '6px' }}>{uk.warningsTitle}</h4>
+              <ul className="person-card__list">
+                {personWarnings.map((w: { code: string; parentId?: Id }, index: number) => {
+                  const label = (uk as Record<string, string>)[w.code] ?? w.code
+                  const relatedPerson = w.parentId !== undefined && w.parentId !== personId ? persons.find((p) => p.id === w.parentId) : undefined
+                  const relatedName = relatedPerson !== undefined ? ` (${relatedPerson.lastName} ${relatedPerson.firstName})` : ''
+                  return (
+                    <li key={`${w.code}-${w.parentId ?? index}`} className="person-card__item" style={{ fontSize: '13.5px', color: '#991b1b' }}>
+                      ⚠️ {label}{relatedName}
+                    </li>
+                  )
+                })}
+              </ul>
             </div>
           )}
 

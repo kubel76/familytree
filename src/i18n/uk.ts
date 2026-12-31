@@ -68,6 +68,13 @@ export const uk = {
   removeUnion: 'Видалити союз',
   removeMember: 'Прибрати учасника',
   editUnionDate: 'Дата союзу',
+  warningsTitle: 'Попередження',
+  'death-before-birth': 'Дата смерті раніше дати народження',
+  'age-over-120': 'Вік перевищує 120 років',
+  'parent-too-young': 'Вік батька/матері при народженні дитини менше 12 років',
+  'parent-too-old': 'Вік батька/матері при народженні дитини понад 70 років',
+  'birth-after-mother-death': 'Народження дитини після смерті матері',
+  'birth-after-father-death': 'Народження дитини пізніше ніж через рік після смерті батька',
 } as const
 
 export const devUk = import.meta.env.DEV
