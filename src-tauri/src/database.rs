@@ -2021,4 +2021,190 @@ mod tests {
         let stored = db.get_event(&event.id).unwrap().unwrap();
         assert_eq!(stored.place_id, None);
     }
+
+    fn union_event(db: &mut Database, union_id: &str, event_type: crate::domain::EventType) -> Event {
+        db.create_event(NewEvent {
+            id: None,
+            person_id: None,
+            union_id: Some(union_id.to_string()),
+            event_type,
+            date: None,
+            place_id: None,
+            description: None,
+            is_primary: true,
+        })
+        .unwrap()
+    }
+
+    fn link_with_union(parent: &str, child: &str, union_id: &str) -> ParentLink {
+        ParentLink {
+            parent_id: parent.to_string(),
+            child_id: child.to_string(),
+            link_type: crate::domain::ParentLinkType::Biological,
+            union_id: Some(union_id.to_string()),
+        }
+    }
+
+    #[test]
+    fn contract_empty_union_deleted_after_last_member_removed() {
+        use crate::domain::EventType;
+        let mut db = fresh();
+        seed_union(&mut db, "u1");
+        seed_person(&mut db, "a");
+        seed_person(&mut db, "c");
+        db.add_union_member("u1", "a").unwrap();
+        db.add_parent_link(link_with_union("a", "c", "u1")).unwrap();
+        let union_event = union_event(&mut db, "u1", EventType::Marriage);
+
+        db.remove_union_member("u1", "a").unwrap();
+
+        assert_eq!(db.get_union("u1").unwrap(), None);
+        assert_eq!(db.get_event(&union_event.id).unwrap(), None);
+        assert_eq!(err_code(db.list_union_members("u1")), "union-not-found");
+        let links = db.list_parent_links().unwrap();
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].parent_id, "a");
+        assert_eq!(links[0].child_id, "c");
+        assert_eq!(links[0].union_id, None);
+    }
+
+    #[test]
+    fn contract_remove_member_clears_union_only_for_that_parent() {
+        let mut db = fresh();
+        seed_union(&mut db, "u1");
+        for id in ["a", "b", "c", "d"] {
+            seed_person(&mut db, id);
+        }
+        db.add_union_member("u1", "a").unwrap();
+        db.add_union_member("u1", "b").unwrap();
+        db.add_parent_link(link_with_union("a", "c", "u1")).unwrap();
+        db.add_parent_link(link_with_union("b", "d", "u1")).unwrap();
+
+        db.remove_union_member("u1", "a").unwrap();
+
+        assert!(db.get_union("u1").unwrap().is_some());
+        let links = db.list_parent_links().unwrap();
+        let link_a = links.iter().find(|link| link.parent_id == "a").unwrap();
+        let link_b = links.iter().find(|link| link.parent_id == "b").unwrap();
+        assert_eq!(link_a.union_id, None);
+        assert_eq!(link_b.union_id.as_deref(), Some("u1"));
+    }
+
+    #[test]
+    fn contract_delete_union_with_members_events_and_links() {
+        use crate::domain::EventType;
+        let mut db = fresh();
+        seed_union(&mut db, "u1");
+        seed_person(&mut db, "a");
+        seed_person(&mut db, "b");
+        seed_person(&mut db, "c");
+        db.add_union_member("u1", "a").unwrap();
+        db.add_union_member("u1", "b").unwrap();
+        db.add_parent_link(link_with_union("a", "c", "u1")).unwrap();
+        let union_event = union_event(&mut db, "u1", EventType::Marriage);
+        let person_event = person_event(&mut db, "a", EventType::Birth, None, true);
+
+        assert_eq!(err_code(db.delete_union("missing")), "union-not-found");
+        db.delete_union("u1").unwrap();
+
+        assert_eq!(db.get_union("u1").unwrap(), None);
+        assert_eq!(err_code(db.list_union_members("u1")), "union-not-found");
+        assert_eq!(db.get_event(&union_event.id).unwrap(), None);
+        assert!(db.get_event(&person_event.id).unwrap().is_some());
+        assert_eq!(sorted_person_ids(&db), vec!["a", "b", "c"]);
+        let links = db.list_parent_links().unwrap();
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].union_id, None);
+    }
+
+    #[test]
+    fn contract_cascading_delete_person() {
+        use crate::domain::EventType;
+        let mut db = fresh();
+        for id in ["a", "b", "c", "d", "e"] {
+            seed_person(&mut db, id);
+        }
+        db.create_place(NewPlace {
+            id: Some("pl".to_string()),
+            name: "Київ".to_string(),
+        })
+        .unwrap();
+        seed_union(&mut db, "shared");
+        seed_union(&mut db, "solo");
+        db.add_union_member("shared", "a").unwrap();
+        db.add_union_member("shared", "b").unwrap();
+        db.add_union_member("solo", "a").unwrap();
+
+        db.add_parent_link(link_with_union("a", "c", "shared")).unwrap();
+        db.add_parent_link(link_with_union("b", "d", "shared")).unwrap();
+        db.add_parent_link(link_with_union("a", "d", "solo")).unwrap();
+        db.add_parent_link(link("e", "a", crate::domain::ParentLinkType::Biological))
+            .unwrap();
+
+        let a_birth = person_event(&mut db, "a", EventType::Birth, None, true);
+        let b_birth = person_event(&mut db, "b", EventType::Birth, None, true);
+        let shared_event = union_event(&mut db, "shared", EventType::Marriage);
+        let solo_event = union_event(&mut db, "solo", EventType::Residence);
+
+        db.delete_person("a").unwrap();
+
+        assert_eq!(db.get_person("a").unwrap(), None);
+        assert_eq!(sorted_person_ids(&db), vec!["b", "c", "d", "e"]);
+        assert_eq!(db.get_event(&a_birth.id).unwrap(), None);
+        assert!(db.get_event(&b_birth.id).unwrap().is_some());
+        assert!(db.get_event(&shared_event.id).unwrap().is_some());
+        assert_eq!(db.get_event(&solo_event.id).unwrap(), None);
+        assert!(db.get_union("shared").unwrap().is_some());
+        assert_eq!(db.get_union("solo").unwrap(), None);
+        assert_eq!(sorted_member_ids(&db, "shared"), vec!["b"]);
+        assert_eq!(err_code(db.list_union_members("solo")), "union-not-found");
+
+        let links = db.list_parent_links().unwrap();
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].parent_id, "b");
+        assert_eq!(links[0].child_id, "d");
+        assert_eq!(links[0].union_id.as_deref(), Some("shared"));
+        assert_eq!(db.get_place("pl").unwrap().unwrap().name, "Київ");
+    }
+
+    #[test]
+    fn blank_id_with_bom_is_invalid_like_js_trim() {
+        let mut db = fresh();
+        assert_eq!(
+            err_code(db.create_person(NewPerson {
+                id: Some("\u{FEFF}".to_string()),
+                first_name: "A".to_string(),
+                last_name: String::new(),
+                middle_name: None,
+                birth_last_name: None,
+                sex: crate::domain::Sex::Unknown,
+                biography: None,
+            })),
+            "invalid-id"
+        );
+        assert_eq!(
+            err_code(db.create_place(NewPlace {
+                id: None,
+                name: "\u{FEFF}".to_string(),
+            })),
+            "place-name-required"
+        );
+    }
+
+    #[test]
+    fn reopening_file_persists_created_person() {
+        let dir = std::env::temp_dir().join(format!("familytree-test-{}", uuid::Uuid::new_v4()));
+        let path = dir.join(DB_FILE_NAME);
+        {
+            let mut db = Database::open(&path).unwrap();
+            seed_person(&mut db, "p1");
+        }
+        {
+            let db = Database::open(&path).unwrap();
+            let loaded = db.get_person("p1").unwrap().unwrap();
+            assert_eq!(loaded.first_name, "p1");
+            assert_eq!(db.user_version().unwrap(), 1);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
