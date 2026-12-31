@@ -8,6 +8,8 @@ import { summarizePersons, type PersonSummary } from './tree/card-summary.ts'
 import { FamilyChartView } from './tree/family-chart-view.tsx'
 import { selectVisibleFamily, type FamilySnapshot } from './tree/select-visible.ts'
 import { PersonCard } from './features/person-card.tsx'
+import { PersonForm } from './features/person-form.tsx'
+import type { NewPerson } from './core/types.ts'
 
 const MAX_DEPTH = 4
 const DEFAULT_FOCUS_PERSON_ID: Id = 'p13'
@@ -95,6 +97,7 @@ function App() {
   const [ancestorsDepth, setAncestorsDepth] = useState(2)
   const [descendantsDepth, setDescendantsDepth] = useState(2)
   const [isCardCollapsed, setIsCardCollapsed] = useState(false)
+  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false)
   const repositoryRef = useRef<Repository | null>(null)
 
   useEffect(() => {
@@ -171,6 +174,16 @@ function App() {
     }
   }
 
+  const handleCreatePerson = async (input: NewPerson) => {
+    const repository = repositoryRef.current
+    if (repository === null) return
+    const created = await repository.createPerson(input)
+    const next = await loadFamily(repository)
+    setLoaded(next)
+    setFocusId(created.id)
+    setIsCreateModalOpen(false)
+  }
+
   if (loadError !== null) {
     return (
       <main className="app app--message">
@@ -192,15 +205,33 @@ function App() {
     return (
       <main className="app app--message">
         <p className="message">{uk.emptyFamily}</p>
-        {import.meta.env.DEV && devUk !== null && (
+        <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'center' }}>
           <button
             type="button"
-            className="dev-button"
-            onClick={() => void handleSeed()}
-            disabled={seeding}
+            className="button button--primary"
+            onClick={() => setIsCreateModalOpen(true)}
           >
-            {devUk.seedSampleFamily}
+            {uk.addFirstPerson}
           </button>
+          {import.meta.env.DEV && devUk !== null && (
+            <button
+              type="button"
+              className="dev-button"
+              onClick={() => void handleSeed()}
+              disabled={seeding}
+            >
+              {devUk.seedSampleFamily}
+            </button>
+          )}
+        </div>
+        {isCreateModalOpen && (
+          <div className="modal-backdrop">
+            <PersonForm
+              submitLabel={uk.addPerson}
+              onSave={handleCreatePerson}
+              onCancel={() => setIsCreateModalOpen(false)}
+            />
+          </div>
         )}
       </main>
     )
@@ -218,6 +249,13 @@ function App() {
     <main className="app">
       <header className="app__header">
         <h1 className="app__title">{uk.appTitle}</h1>
+        <button
+          type="button"
+          className="button button--primary"
+          onClick={() => setIsCreateModalOpen(true)}
+        >
+          {uk.addPerson}
+        </button>
       </header>
       <section className="app__controls">
         <label className="control">
@@ -260,8 +298,18 @@ function App() {
           isCollapsed={isCardCollapsed}
           onToggleCollapse={() => setIsCardCollapsed(!isCardCollapsed)}
           onFocusChange={setFocusId}
+          onOpenCreateModal={() => setIsCreateModalOpen(true)}
         />
       </section>
+      {isCreateModalOpen && (
+        <div className="modal-backdrop">
+          <PersonForm
+            submitLabel={uk.addPerson}
+            onSave={handleCreatePerson}
+            onCancel={() => setIsCreateModalOpen(false)}
+          />
+        </div>
+      )}
     </main>
   )
 }

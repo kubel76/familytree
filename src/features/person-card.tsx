@@ -14,6 +14,7 @@ interface PersonCardProps {
   isCollapsed: boolean
   onToggleCollapse: () => void
   onFocusChange: (id: Id) => void
+  onOpenCreateModal: () => void
 }
 
 interface RelativeInfo {
@@ -52,6 +53,7 @@ export function PersonCard({
   isCollapsed,
   onToggleCollapse,
   onFocusChange,
+  onOpenCreateModal,
 }: PersonCardProps) {
   const person = persons.find((p) => p.id === personId)
   if (person === undefined) return null
@@ -123,7 +125,18 @@ export function PersonCard({
         >
           {isCollapsed ? '◀' : '▶'}
         </button>
-        {!isCollapsed && <h2 className="person-card__title">{uk.cardTitle}</h2>}
+        {!isCollapsed && (
+          <div className="person-card__header-main">
+            <h2 className="person-card__title">{uk.cardTitle}</h2>
+            <button
+              type="button"
+              className="button button--primary person-card__add-btn"
+              onClick={onOpenCreateModal}
+            >
+              {uk.addPerson}
+            </button>
+          </div>
+        )}
       </div>
 
       {!isCollapsed && (

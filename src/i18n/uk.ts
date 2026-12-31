@@ -17,7 +17,13 @@ export const uk = {
   collapseCard: 'Згорнути картку',
   expandCard: 'Розгорнути картку',
   birthLastName: 'Прізвище при народженні',
+  lastName: 'Прізвище',
+  firstName: 'Ім’я',
+  middleName: 'По батькові',
   sex: 'Стать',
+  male: 'чоловіча',
+  female: 'жіноча',
+  sexUnknown: 'невідома',
   years: 'Роки',
   birth: 'Народження',
   death: 'Смерть',
@@ -29,6 +35,11 @@ export const uk = {
   partner: 'Партнер',
   children: 'Діти',
   noChildren: 'Немає записаних дітей',
+  addPerson: 'Додати особу',
+  addFirstPerson: 'Додати першу особу в родовід',
+  personNameRequired: 'Потрібно вказати хоча б ім’я або прізвище',
+  cancel: 'Скасувати',
+  save: 'Зберегти',
 } as const
 
 export const devUk = import.meta.env.DEV
