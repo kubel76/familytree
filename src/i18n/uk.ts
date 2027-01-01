@@ -77,6 +77,9 @@ export const uk = {
   'birth-after-father-death': 'Народження дитини пізніше ніж через рік після смерті батька',
   searchPlaceholder: 'Пошук особи…',
   searchNoResults: 'Нікого не знайдено',
+  deletePerson: 'Видалити',
+  deletePersonTitle: 'Видалення особи',
+  deletePersonConfirmMessage: 'Ви дійсно хочете видалити цю особу? Усі пов’язані з нею події, зв’язки та участі в союзах будуть видалені, а порожні союзи очищені.',
 } as const
 
 export const devUk = import.meta.env.DEV

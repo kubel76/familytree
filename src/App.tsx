@@ -12,6 +12,7 @@ import { PersonForm } from './features/person-form.tsx'
 import { PersonSearch } from './features/person-search.tsx'
 import { AddRelationModal } from './features/add-relation-modal.tsx'
 import { AddUnionModal } from './features/add-union-modal.tsx'
+import { ConfirmModal } from './features/confirm-modal.tsx'
 import type { NewPerson, ParentLinkType, UnionType } from './core/types.ts'
 import type { GenealogyDate } from './core/dates.ts'
 
@@ -105,6 +106,7 @@ function App() {
   const [isEditModalOpen, setIsEditModalOpen] = useState(false)
   const [relationModalType, setRelationModalType] = useState<'parent' | 'child' | null>(null)
   const [isAddUnionModalOpen, setIsAddUnionModalOpen] = useState(false)
+  const [isDeleteConfirmOpen, setIsDeleteConfirmOpen] = useState(false)
   const repositoryRef = useRef<Repository | null>(null)
 
   useEffect(() => {
@@ -392,6 +394,21 @@ function App() {
     setLoaded(next)
   }
 
+  const handleDeletePerson = async () => {
+    const repository = repositoryRef.current
+    if (repository === null || loaded === null) return
+    await repository.deletePerson(focusId)
+    const next = await loadFamily(repository)
+    setLoaded(next)
+    setIsDeleteConfirmOpen(false)
+    if (next.family.persons.length === 0) {
+      setFocusId('')
+    } else {
+      const nextFocus = next.family.persons.find((p) => p.id === DEFAULT_FOCUS_PERSON_ID)?.id ?? next.family.persons[0]?.id ?? ''
+      setFocusId(nextFocus)
+    }
+  }
+
   const currentFocusPerson = loaded?.family.persons.find((p) => p.id === focusId)
   const currentFocusEvents = loaded?.events.filter((e) => e.personId === focusId && e.isPrimary) ?? []
   const currentFocusBirth = currentFocusEvents.find((e) => e.type === 'birth')?.date
@@ -526,6 +543,7 @@ function App() {
           onRemoveUnionMember={(uId, pId) => void handleRemoveUnionMember(uId, pId)}
           onDeleteUnion={(uId) => void handleDeleteUnion(uId)}
           onUpdateUnionDate={(uId, date) => void handleUpdateUnionDate(uId, date)}
+          onDeletePerson={() => setIsDeleteConfirmOpen(true)}
         />
       </section>
       {isCreateModalOpen && (
@@ -555,6 +573,15 @@ function App() {
             onCancel={() => setIsEditModalOpen(false)}
           />
         </div>
+      )}
+      {isDeleteConfirmOpen && (
+        <ConfirmModal
+          title={uk.deletePersonTitle}
+          message={uk.deletePersonConfirmMessage}
+          confirmLabel={uk.deletePerson}
+          onConfirm={() => void handleDeletePerson()}
+          onCancel={() => setIsDeleteConfirmOpen(false)}
+        />
       )}
       {relationModalType !== null && (
         <AddRelationModal

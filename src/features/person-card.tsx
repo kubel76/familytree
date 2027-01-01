@@ -26,6 +26,7 @@ interface PersonCardProps {
   onRemoveUnionMember: (unionId: Id, personId: Id) => void
   onDeleteUnion: (unionId: Id) => void
   onUpdateUnionDate: (unionId: Id, date?: GenealogyDate) => void
+  onDeletePerson: () => void
 }
 
 interface RelativeInfo {
@@ -74,6 +75,7 @@ export function PersonCard({
   onRemoveUnionMember,
   onDeleteUnion,
   onUpdateUnionDate,
+  onDeletePerson,
 }: PersonCardProps) {
   const [editingUnionId, setEditingUnionId] = useState<Id | null>(null)
   const [unionDateVal, setUnionDateVal] = useState<GenealogyDate | undefined>(undefined)
@@ -191,6 +193,14 @@ export function PersonCard({
                 onClick={onOpenCreateModal}
               >
                 {uk.addPerson}
+              </button>
+              <button
+                type="button"
+                className="button person-card__add-btn"
+                style={{ background: '#fef2f2', borderColor: '#f87171', color: '#b91c1c' }}
+                onClick={onDeletePerson}
+              >
+                {uk.deletePerson}
               </button>
             </div>
           </div>
