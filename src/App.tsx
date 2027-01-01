@@ -9,6 +9,7 @@ import { FamilyChartView } from './tree/family-chart-view.tsx'
 import { selectVisibleFamily, type FamilySnapshot } from './tree/select-visible.ts'
 import { PersonCard } from './features/person-card.tsx'
 import { PersonForm } from './features/person-form.tsx'
+import { PersonSearch } from './features/person-search.tsx'
 import { AddRelationModal } from './features/add-relation-modal.tsx'
 import { AddUnionModal } from './features/add-union-modal.tsx'
 import type { NewPerson, ParentLinkType, UnionType } from './core/types.ts'
@@ -461,13 +462,19 @@ function App() {
     <main className="app">
       <header className="app__header">
         <h1 className="app__title">{uk.appTitle}</h1>
-        <button
-          type="button"
-          className="button button--primary"
-          onClick={() => setIsCreateModalOpen(true)}
-        >
-          {uk.addPerson}
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+          <PersonSearch
+            persons={loaded.family.persons}
+            onSelect={(id) => setFocusId(id)}
+          />
+          <button
+            type="button"
+            className="button button--primary"
+            onClick={() => setIsCreateModalOpen(true)}
+          >
+            {uk.addPerson}
+          </button>
+        </div>
       </header>
       <section className="app__controls">
         <label className="control">

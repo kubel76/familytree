@@ -75,6 +75,8 @@ export const uk = {
   'parent-too-old': 'Вік батька/матері при народженні дитини понад 70 років',
   'birth-after-mother-death': 'Народження дитини після смерті матері',
   'birth-after-father-death': 'Народження дитини пізніше ніж через рік після смерті батька',
+  searchPlaceholder: 'Пошук особи…',
+  searchNoResults: 'Нікого не знайдено',
 } as const
 
 export const devUk = import.meta.env.DEV
