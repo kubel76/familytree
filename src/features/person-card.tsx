@@ -194,14 +194,6 @@ export function PersonCard({
               >
                 {uk.addPerson}
               </button>
-              <button
-                type="button"
-                className="button person-card__add-btn"
-                style={{ background: '#fef2f2', borderColor: '#f87171', color: '#b91c1c' }}
-                onClick={onDeletePerson}
-              >
-                {uk.deletePerson}
-              </button>
             </div>
           </div>
         )}
@@ -414,7 +406,7 @@ export function PersonCard({
             )}
           </div>
 
-          <div className="person-card__section">
+           <div className="person-card__section">
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
               <h4 className="person-card__subtitle" style={{ margin: 0 }}>{uk.children}</h4>
               <button
@@ -453,6 +445,17 @@ export function PersonCard({
                 ))}
               </ul>
             )}
+          </div>
+
+          <div className="person-card__footer" style={{ marginTop: 'auto', paddingTop: '16px', borderTop: '1px solid #e2e8f0' }}>
+            <button
+              type="button"
+              className="button"
+              style={{ width: '100%', background: '#fef2f2', borderColor: '#f87171', color: '#b91c1c' }}
+              onClick={onDeletePerson}
+            >
+              {uk.deletePerson}
+            </button>
           </div>
         </div>
       )}
